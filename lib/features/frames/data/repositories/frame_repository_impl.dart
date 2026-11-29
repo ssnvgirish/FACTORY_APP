@@ -70,8 +70,16 @@ class FrameRepositoryImpl implements FrameRepository {
 
   @override
   Future<void> submitProductionDetailsReport(
-    FrameProductionDetailsReport report,
-  ) => remoteDataSource.submitProductionDetailsReport(report);
+    FrameProductionDetailsReport report, {
+    FrameProductionWeightReport? weightReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  }) => remoteDataSource.submitProductionDetailsReport(
+    report,
+    weightReport: weightReport,
+    writingEfficiency: writingEfficiency,
+    replaceId: replaceId,
+  );
 
   @override
   Future<List<FrameProductionDetailsReport>> getProductionDetailsReports({
@@ -177,79 +185,68 @@ class FrameRepositoryImpl implements FrameRepository {
   Future<Map<String, double>> getMonthlyAggregates(
     String operatorId,
     int year,
-    int month,
-  ) async {
-    // Calculate monthly averages for salary multiplier variables
+    int month, {
+    List<String> assignedMachines = const [],
+  }) async {
     final startDate = DateTime(year, month, 1);
     final endDate = DateTime(year, month + 1, 0, 23, 59, 59);
 
-    // a - Machine Cleaning Report % average
+    double avg(Iterable<double> values) {
+      final list = values.toList();
+      return list.isEmpty ? 0.0 : list.reduce((a, b) => a + b) / list.length;
+    }
+
+    // Cleaning/tools/packing are evaluated *for* the operator and carry only a
+    // machine number, so they are attributed via assigned machines.
+    bool onAssigned(String machine) => assignedMachines.contains(machine);
+
     final cleaningReports = await getMachineCleaningReports(
       startDate: startDate,
       endDate: endDate,
     );
-    final operatorCleaning = cleaningReports
-        .where((r) => r.createdBy == operatorId)
-        .toList();
-    final a = operatorCleaning.isEmpty
-        ? 0.0
-        : operatorCleaning.map((r) => r.percentage).reduce((a, b) => a + b) /
-              operatorCleaning.length;
+    final a = avg(
+      cleaningReports
+          .where((r) => onAssigned(r.machineNumber))
+          .map((r) => r.percentage),
+    );
 
-    // b - Tools Count % average
     final toolsReports = await getToolsCountReports(
       startDate: startDate,
       endDate: endDate,
     );
-    final operatorTools = toolsReports
-        .where((r) => r.createdBy == operatorId)
-        .toList();
-    final b = operatorTools.isEmpty
-        ? 0.0
-        : operatorTools
-                  .map((r) => r.percentageAvailable)
-                  .reduce((a, b) => a + b) /
-              operatorTools.length;
+    final b = avg(
+      toolsReports
+          .where((r) => onAssigned(r.machineNumber))
+          .map((r) => r.percentageAvailable),
+    );
 
-    // c - Production Efficiency % average
+    // Production efficiency is attributed to the operator who submitted the
+    // production details (createdBy == operatorId).
     final weightReports = await getProductionWeightReports(
       startDate: startDate,
       endDate: endDate,
     );
-    final operatorWeight = weightReports
-        .where((r) => r.createdBy == operatorId)
-        .toList();
-    final c = operatorWeight.isEmpty
-        ? 0.0
-        : operatorWeight
-                  .map((r) => r.efficiencyPercentage)
-                  .reduce((a, b) => a + b) /
-              operatorWeight.length;
+    final c = avg(
+      weightReports
+          .where((r) => r.createdBy == operatorId)
+          .map((r) => r.efficiencyPercentage),
+    );
 
-    // d - Quality Acceptance % average
     final packingReports = await getShiftPackingReports(
       startDate: startDate,
       endDate: endDate,
     );
-    final operatorPacking = packingReports
-        .where((r) => r.createdBy == operatorId)
-        .toList();
-    final d = operatorPacking.isEmpty
-        ? 0.0
-        : operatorPacking
-                  .map((r) => r.qualityAcceptancePercentage)
-                  .reduce((a, b) => a + b) /
-              operatorPacking.length;
+    final d = avg(
+      packingReports
+          .where((r) => onAssigned(r.machineNumber))
+          .map((r) => r.qualityAcceptancePercentage),
+    );
+    final e = avg(
+      packingReports
+          .where((r) => onAssigned(r.machineNumber))
+          .map((r) => r.packingEfficiency),
+    );
 
-    // e - Packing Efficiency % average
-    final e = operatorPacking.isEmpty
-        ? 0.0
-        : operatorPacking
-                  .map((r) => r.packingEfficiency)
-                  .reduce((a, b) => a + b) /
-              operatorPacking.length;
-
-    // f - Report Writing Efficiency average
     final rwReports = await getReportWritingEfficiency(
       operatorId: operatorId,
       startDate: startDate,

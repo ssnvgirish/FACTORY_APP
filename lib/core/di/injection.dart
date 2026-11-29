@@ -39,7 +39,9 @@ Future<void> initDependencies() async {
   // External
   sl.registerLazySingleton<FirebaseFirestore>(() => FirebaseFirestore.instance);
   sl.registerLazySingleton<FirebaseAuth>(() => FirebaseAuth.instance);
-  sl.registerLazySingleton<UserAccountCreator>(() => SecondaryAppAccountCreator());
+  sl.registerLazySingleton<UserAccountCreator>(
+    () => SecondaryAppAccountCreator(),
+  );
 
   // Data sources
   sl.registerLazySingleton<AuthRemoteDataSource>(
@@ -54,7 +56,9 @@ Future<void> initDependencies() async {
   sl.registerLazySingleton<SalaryRemoteDataSource>(
     () => SalaryRemoteDataSourceImpl(firestore: sl()),
   );
-  sl.registerLazySingleton(() => AdminRemoteDatasource(firestore: sl(), accounts: sl()));
+  sl.registerLazySingleton(
+    () => AdminRemoteDatasource(firestore: sl(), accounts: sl()),
+  );
   sl.registerLazySingleton(() => DashboardRemoteDatasource(firestore: sl()));
   sl.registerLazySingleton<ScrapRegrindRemoteDataSource>(
     () => ScrapRegrindRemoteDataSourceImpl(firestore: sl()),
@@ -91,13 +95,13 @@ Future<void> initDependencies() async {
   sl.registerFactory(
     () => FrameReportsBloc(
       frameRepository: sl(),
-      frameTargets: sl<DropdownConfigProvider>().frameTargets,
+      frameTargets: () => sl<DropdownConfigProvider>().frameTargets,
     ),
   );
   sl.registerFactory(
     () => SheetReportsBloc(
       sheetRepository: sl(),
-      sheetTargets: sl<DropdownConfigProvider>().sheetTargets,
+      sheetTargets: () => sl<DropdownConfigProvider>().sheetTargets,
     ),
   );
   sl.registerFactory(() => SalaryBloc(salaryRepository: sl()));

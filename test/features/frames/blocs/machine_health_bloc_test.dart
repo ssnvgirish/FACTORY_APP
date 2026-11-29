@@ -44,7 +44,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeMachineHealthReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) =>
@@ -67,7 +67,7 @@ void main() {
         ).thenThrow(Exception('Failed'));
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadMachineHealthReports()),
@@ -91,7 +91,7 @@ void main() {
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -118,7 +118,7 @@ void main() {
         ).thenThrow(Exception('Permission denied'));
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -137,7 +137,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeMachineHealthReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadPendingApprovals()),
@@ -154,7 +154,7 @@ void main() {
         when(() => mockRepo.getPendingApprovals()).thenAnswer((_) async => []);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadPendingApprovals()),

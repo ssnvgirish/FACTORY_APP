@@ -34,7 +34,7 @@ Note: the app stores work records and salary calculations under each staff membe
 
 ## Other Play Console items that go with this
 
-- **Privacy policy URL:** the public URL of `privacy-policy.md` once hosted.
+- **Privacy policy URL:** https://wudsy.in/privacy-policy.php (upload `privacy-policy.php` first; the page must open without a login).
 - **App access:** provide a test login, because the app requires sign-in. Create a dedicated test account in the admin panel and give Google the phone number and password. Google reviewers need this to see the app.
 - **Target audience:** adults (18+). Not designed for children.
 - **Content rating:** complete the IARC questionnaire. The app has no user-generated public content, no violence, and no purchases.
@@ -43,7 +43,7 @@ Note: the app stores work records and salary calculations under each staff membe
 
 ## Before you submit
 
-1. Host `privacy-policy.md` and fill in the bracketed placeholders.
+1. Upload `privacy-policy.php` to the wudsy.in document root and confirm https://wudsy.in/privacy-policy.php loads. Link it from the website footer. Paste the same URL into Play Console. Website Analytics and Ads tags are not part of the app; leave app analytics and ads as No.
 2. Create a test account for App access and record its credentials in your password manager.
 3. Confirm the release build has no analytics or crash SDKs (`flutter pub deps` should not list any).
 4. Re-check the answers if `shared_preferences` or `connectivity_plus` are used in a future release (both are in `pubspec.yaml` but not currently used in `lib/`).

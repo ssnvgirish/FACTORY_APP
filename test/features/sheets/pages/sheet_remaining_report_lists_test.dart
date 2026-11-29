@@ -68,11 +68,7 @@ void main() {
       ),
     ).thenAnswer((_) async => []);
 
-    await _pumpPage(
-      tester,
-      sheetRepository,
-      const SheetHealthReportListPage(),
-    );
+    await _pumpPage(tester, sheetRepository, const SheetHealthReportListPage());
     await _selectQuery(tester, machineNumber, startDate, endDate);
 
     verify(
@@ -132,7 +128,7 @@ Future<void> _pumpPage(
 ) async {
   final bloc = SheetReportsBloc(
     sheetRepository: sheetRepository,
-    sheetTargets: const {},
+    sheetTargets: () => const {},
   );
   addTearDown(bloc.close);
 

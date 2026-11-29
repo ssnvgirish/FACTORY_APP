@@ -28,8 +28,11 @@ abstract class FrameRemoteDataSource {
   Future<List<MachineHealthReport>> getPendingApprovals();
   Future<void> deleteMachineHealthReport(String id);
   Future<void> submitProductionDetailsReport(
-    FrameProductionDetailsReport report,
-  );
+    FrameProductionDetailsReport report, {
+    FrameProductionWeightReport? weightReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  });
   Future<List<FrameProductionDetailsReport>> getProductionDetailsReports({
     String? machineNumber,
     DateTime? startDate,
@@ -108,6 +111,7 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
     'quantity': i.quantity,
     'perPieceWeight': i.perPieceWeight,
     'totalWeight': i.totalWeight,
+    'timeOfChange': toTimestamp(i.timeOfChange),
     'manualWeightPerFoot': i.manualWeightPerFoot,
   };
 
@@ -119,6 +123,7 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
     quantity: li.integer('quantity'),
     perPieceWeight: li.real('perPieceWeight'),
     totalWeight: li.real('totalWeight'),
+    timeOfChange: li.timestamp('timeOfChange'),
     manualWeightPerFoot: li.realOrNull('manualWeightPerFoot'),
   );
 
@@ -186,7 +191,8 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
           packed: i.integer('packed'),
           rejected: i.integer('rejectedQuality'),
           packedAmount: i.integer('packed') * i.real('perPieceWeight'),
-          rejectedAmount: i.integer('rejectedQuality') * i.real('perPieceWeight'),
+          rejectedAmount:
+              i.integer('rejectedQuality') * i.real('perPieceWeight'),
         ),
       )
       .toList();
@@ -325,7 +331,9 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
             machineNumber: r.str('machineNumber'),
             shift: r.str('shift'),
             entries: r.children('entries').map(_entry).toList(),
-            totalMaintenanceDurationHours: r.real('totalMaintenanceDurationHours'),
+            totalMaintenanceDurationHours: r.real(
+              'totalMaintenanceDurationHours',
+            ),
             createdBy: r.str('createdBy'),
             submittedAt: r.timestamp('submittedAt'),
             timestamp: r.timestamp('timestamp'),
@@ -344,15 +352,39 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
 
   // ── Production details (maintains stock) ──
 
-  @override
-  Future<void> submitProductionDetailsReport(
-    FrameProductionDetailsReport report,
-  ) async {
-    final items = report.lineItems.map(_productionItemToMap).toList();
-    final ref = _db.collection(Col.frameProductionDetails).doc();
-    final batch = _db.batch();
-    batch.set(
-      ref,
+  /// Deterministic id keyed by machine + date + shift, so a submit (or a
+  /// retried submit) for the same shift overwrites the same document instead
+  /// of creating a duplicate that double-counts stock.
+  String _shiftKey(String machine, DateTime date, String shift) =>
+      '${slug(machine)}_${dateKey(date)}_${slug(shift)}';
+
+  DocumentReference<Map<String, dynamic>> _detailsRef(
+    FrameProductionDetailsReport r,
+  ) => _db
+      .collection(Col.frameProductionDetails)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _weightRef(
+    FrameProductionWeightReport r,
+  ) => _db
+      .collection(Col.frameProductionWeight)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _weightRefFromRow(DocRow r) => _db
+      .collection(Col.frameProductionWeight)
+      .doc(_shiftKey(r.str('machineNumber'), r.date('date'), r.str('shift')));
+
+  DocumentReference<Map<String, dynamic>> _efficiencyRef(
+    ReportWritingEfficiencyRecord r,
+  ) => _db
+      .collection(Col.frameWritingEfficiency)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _efficiencyRefFromRow(DocRow r) => _db
+      .collection(Col.frameWritingEfficiency)
+      .doc(_shiftKey(r.str('machineNumber'), r.date('date'), r.str('shift')));
+
+  Map<String, dynamic> _detailsMap(FrameProductionDetailsReport report) =>
       _reports.stamp({
         'date': dateKey(report.date),
         'machineNumber': report.machineNumber,
@@ -361,17 +393,107 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
         'totalWeight': report.totalWeight,
         'createdBy': report.createdBy,
         'submittedAt': toTimestamp(report.submittedAt),
-        'lineItems': items,
-      }),
-    );
-    StockLedger.apply(
-      batch,
-      _db,
-      kind: StockKind.frame,
-      lines: _productionStock(items),
-      producedAmount: report.totalWeight,
-    );
-    await batch.commit();
+        'lineItems': report.lineItems.map(_productionItemToMap).toList(),
+      });
+
+  /// Merges positive and negative stock contributions into a single *signed*
+  /// delta list for the transaction's read-modify-write.
+  List<StockLine> _signedDelta({
+    required List<List<StockLine>> positives,
+    required List<List<StockLine>> negatives,
+  }) {
+    final byKey = <String, StockLine>{};
+    void addAll(List<StockLine> lines, int sign) {
+      for (final l in lines) {
+        final key = '${l.variant}\u0000${l.density}\u0000${l.color}';
+        final existing = byKey[key];
+        byKey[key] = StockLine(
+          variant: l.variant,
+          density: l.density,
+          color: l.color,
+          produced: (existing?.produced ?? 0) + sign * l.produced,
+          packed: (existing?.packed ?? 0) + sign * l.packed,
+          rejected: (existing?.rejected ?? 0) + sign * l.rejected,
+          packedAmount: (existing?.packedAmount ?? 0) + sign * l.packedAmount,
+          rejectedAmount:
+              (existing?.rejectedAmount ?? 0) + sign * l.rejectedAmount,
+        );
+      }
+    }
+
+    for (final p in positives) {
+      addAll(p, 1);
+    }
+    for (final n in negatives) {
+      addAll(n, -1);
+    }
+    return byKey.values.toList();
+  }
+
+  @override
+  Future<void> submitProductionDetailsReport(
+    FrameProductionDetailsReport report, {
+    FrameProductionWeightReport? weightReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  }) async {
+    final newRef = _detailsRef(report);
+    await _db.runTransaction((tx) async {
+      // ── reads ──
+      DocumentSnapshot<Map<String, dynamic>>? oldSnap;
+      if (replaceId != null && replaceId != newRef.id) {
+        oldSnap = await tx.get(
+          _db.collection(Col.frameProductionDetails).doc(replaceId),
+        );
+      }
+      final newSnap = await tx.get(newRef);
+
+      // Net stock delta = new lines − (doc being edited) − (doc at target id).
+      final newLines = _productionStock(
+        report.lineItems.map(_productionItemToMap).toList(),
+      );
+      final negatives = <List<StockLine>>[];
+      var negativeProduced = 0.0;
+      if (oldSnap != null && oldSnap.exists) {
+        final r = DocRow.fromSnapshot(oldSnap);
+        negatives.add(_productionStock(_rawChildren(r, 'lineItems')));
+        negativeProduced += r.real('totalWeight');
+      }
+      if (newSnap.exists) {
+        final r = DocRow.fromSnapshot(newSnap);
+        negatives.add(_productionStock(_rawChildren(r, 'lineItems')));
+        negativeProduced += r.real('totalWeight');
+      }
+
+      await StockLedger.applyTx(
+        tx,
+        _db,
+        kind: StockKind.frame,
+        lines: _signedDelta(positives: [newLines], negatives: negatives),
+        producedAmount: report.totalWeight - negativeProduced,
+      );
+
+      // ── writes ──
+      tx.set(newRef, _detailsMap(report));
+      if (weightReport != null) {
+        tx.set(
+          _weightRef(weightReport),
+          _weightMap(weightReport, submittedAt: report.submittedAt),
+        );
+      }
+      if (writingEfficiency != null) {
+        tx.set(
+          _efficiencyRef(writingEfficiency),
+          _efficiencyMap(writingEfficiency),
+        );
+      }
+      if (oldSnap != null && oldSnap.exists) {
+        final oldRow = DocRow.fromSnapshot(oldSnap);
+        tx.delete(oldSnap.reference);
+        tx.delete(_weightRefFromRow(oldRow));
+        tx.delete(_efficiencyRefFromRow(oldRow));
+      }
+    });
   }
 
   FrameProductionDetailsReport _productionReport(DocRow r) =>
@@ -419,40 +541,50 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
 
   @override
   Future<void> deleteProductionDetailsReport(String id) async {
-    final ref = _db.collection(Col.frameProductionDetails).doc(id);
-    final snap = await ref.get();
-    if (!snap.exists) return;
-    final row = DocRow.fromSnapshot(snap);
-    final batch = _db.batch();
-    batch.delete(ref);
-    StockLedger.apply(
-      batch,
-      _db,
-      kind: StockKind.frame,
-      lines: _productionStock(_rawChildren(row, 'lineItems')),
-      producedAmount: row.real('totalWeight'),
-      sign: -1,
-    );
-    await batch.commit();
+    await _db.runTransaction((tx) async {
+      final ref = _db.collection(Col.frameProductionDetails).doc(id);
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final row = DocRow.fromSnapshot(snap);
+      await StockLedger.applyTx(
+        tx,
+        _db,
+        kind: StockKind.frame,
+        lines: _signedDelta(
+          positives: const [],
+          negatives: [_productionStock(_rawChildren(row, 'lineItems'))],
+        ),
+        producedAmount: -row.real('totalWeight'),
+      );
+      tx.delete(ref);
+      tx.delete(_weightRefFromRow(row));
+      tx.delete(_efficiencyRefFromRow(row));
+    });
   }
 
   // ── Production weight ──
+
+  Map<String, dynamic> _weightMap(
+    FrameProductionWeightReport report, {
+    DateTime? submittedAt,
+  }) => _reports.stamp({
+    'date': dateKey(report.date),
+    'machineNumber': report.machineNumber,
+    'shift': report.shift,
+    'productionWeight': report.productionWeight,
+    'maintenanceWeight': report.maintenanceWeight,
+    'totalProductionWeight': report.totalProductionWeight,
+    'targetWeight': report.targetWeight,
+    'efficiencyPercentage': report.efficiencyPercentage,
+    'createdBy': report.createdBy,
+    'submittedAt': toTimestamp(submittedAt),
+  });
 
   @override
   Future<void> submitProductionWeightReport(
     FrameProductionWeightReport report,
   ) async {
-    await _reports.add(Col.frameProductionWeight, {
-      'date': dateKey(report.date),
-      'machineNumber': report.machineNumber,
-      'shift': report.shift,
-      'productionWeight': report.productionWeight,
-      'maintenanceWeight': report.maintenanceWeight,
-      'totalProductionWeight': report.totalProductionWeight,
-      'targetWeight': report.targetWeight,
-      'efficiencyPercentage': report.efficiencyPercentage,
-      'createdBy': report.createdBy,
-    });
+    await _reports.add(Col.frameProductionWeight, _weightMap(report));
   }
 
   @override
@@ -598,17 +730,22 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
         .toList();
   }
 
+  Map<String, dynamic> _efficiencyMap(ReportWritingEfficiencyRecord record) =>
+      _reports.stamp({
+        'date': dateKey(record.date),
+        'machineNumber': record.machineNumber,
+        'shift': record.shift,
+        'shiftEndTime': toTimestamp(record.shiftEndTime),
+        'score': record.score,
+        'operatorId': record.operatorId,
+        'submittedAt': toTimestamp(record.submittedAt ?? DateTime.now()),
+      });
+
   @override
-  Future<void> submitWritingEfficiency(ReportWritingEfficiencyRecord record) async {
-    await _reports.add(Col.frameWritingEfficiency, {
-      'date': dateKey(record.date),
-      'machineNumber': record.machineNumber,
-      'shift': record.shift,
-      'shiftEndTime': toTimestamp(record.shiftEndTime),
-      'score': record.score,
-      'operatorId': record.operatorId,
-      'submittedAt': toTimestamp(record.submittedAt ?? DateTime.now()),
-    });
+  Future<void> submitWritingEfficiency(
+    ReportWritingEfficiencyRecord record,
+  ) async {
+    await _reports.add(Col.frameWritingEfficiency, _efficiencyMap(record));
   }
 
   @override
@@ -653,7 +790,10 @@ class FrameRemoteDataSourceImpl implements FrameRemoteDataSource {
             rejectionDate: r.date('rejectionDate'),
             machineNumber: r.str('machineNumber'),
             shift: r.str('shift'),
-            rejectedItems: r.children('rejectedItems').map(_productionItem).toList(),
+            rejectedItems: r
+                .children('rejectedItems')
+                .map(_productionItem)
+                .toList(),
             totalRejectedWeight: r.real('totalRejectedWeight'),
             createdBy: r.str('createdBy'),
             timestamp: r.timestamp('timestamp'),

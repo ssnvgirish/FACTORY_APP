@@ -40,7 +40,8 @@ void main() async {
 
   await initDependencies();
 
-  // Load dropdown configs from the backend.
+  // Best-effort load before runApp (works when a session is already
+  // persisted). A fresh sign-in is covered by the auth listener below.
   try {
     await sl<DropdownConfigProvider>().load();
   } catch (e) {
@@ -65,7 +66,21 @@ class _FactoryAppState extends State<FactoryApp> {
   void initState() {
     super.initState();
     _authBloc = sl<AuthBloc>()..add(AuthCheckRequested());
-    _appRouter = AppRouter(authBloc: _authBloc);
+
+    // One broadcast stream shared by the router and the config reload.
+    final authStream = _authBloc.stream.asBroadcastStream();
+    _appRouter = AppRouter(authBloc: _authBloc, authStream: authStream);
+
+    // Reload master/dropdown config once signed in, so a fresh install that
+    // couldn't read Firestore while unauthenticated picks up the backend
+    // tables (targets, machines, sections, …) instead of staying on defaults.
+    authStream.listen((state) {
+      if (state is AuthAuthenticated) {
+        sl<DropdownConfigProvider>().load().catchError((Object e) {
+          debugPrint('Dropdown config reload failed: $e');
+        });
+      }
+    });
   }
 
   @override

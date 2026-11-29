@@ -32,8 +32,11 @@ abstract class SheetRepository {
 
   // Production Details (sheet-specific)
   Future<void> submitProductionDetailsReport(
-    SheetProductionDetailsReport report,
-  );
+    SheetProductionDetailsReport report, {
+    SheetProductionRunningFeetReport? runningFeetReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  });
   Future<List<SheetProductionDetailsReport>> getProductionDetailsReports({
     String? machineNumber,
     DateTime? startDate,
@@ -91,6 +94,7 @@ abstract class SheetRepository {
   Future<Map<String, double>> getMonthlyAggregates(
     String operatorId,
     int year,
-    int month,
-  );
+    int month, {
+    List<String> assignedMachines = const [],
+  });
 }

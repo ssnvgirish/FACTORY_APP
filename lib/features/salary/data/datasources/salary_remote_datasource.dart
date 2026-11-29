@@ -48,16 +48,28 @@ class SalaryRemoteDataSourceImpl implements SalaryRemoteDataSource {
     final d = AppConstants.defaultSalaryWeightages;
     if (items.isEmpty) {
       return SalaryWeightages(
-        wA: d['wA']!, wB: d['wB']!, wC: d['wC']!,
-        wD: d['wD']!, wE: d['wE']!, wF: d['wF']!,
+        wA: d['wA']!,
+        wB: d['wB']!,
+        wC: d['wC']!,
+        wD: d['wD']!,
+        wE: d['wE']!,
+        wF: d['wF']!,
       );
     }
     double val(String variable) =>
-        items.where((w) => w.str('variable') == variable).firstOrNull?.real('percentage') ?? 0;
+        items
+            .where((w) => w.str('variable') == variable)
+            .firstOrNull
+            ?.real('percentage') ??
+        0;
     double pick(String v) => val(v) > 0 ? val(v) : d[v]!;
     return SalaryWeightages(
-      wA: pick('wA'), wB: pick('wB'), wC: pick('wC'),
-      wD: pick('wD'), wE: pick('wE'), wF: pick('wF'),
+      wA: pick('wA'),
+      wB: pick('wB'),
+      wC: pick('wC'),
+      wD: pick('wD'),
+      wE: pick('wE'),
+      wF: pick('wF'),
     );
   }
 
@@ -71,17 +83,32 @@ class SalaryRemoteDataSourceImpl implements SalaryRemoteDataSource {
     if (user == null) {
       return {'a': 0, 'b': 0, 'c': 0, 'd': 0, 'e': 0, 'f': 0};
     }
-    final isFrame = user.strings('assignedMachines').any((m) => m.startsWith('Frame'));
+    final machines = user.strings('assignedMachines');
+    final isFrame = machines.any((m) => m.startsWith('Frame'));
     final start = DateTime(year, month, 1);
     final end = DateTime(year, month + 1, 0, 23, 59, 59);
+
+    // Cleaning/tools/packing reports are evaluated *for* the operator but only
+    // carry a machine number, so they are attributed via the operator's
+    // assigned machines.
+    bool onAssignedMachine(DocRow r) =>
+        machines.isNotEmpty && machines.contains(r.str('machineNumber'));
 
     Future<List<DocRow>> range(String collection) =>
         _reports.list(collection, startDate: start, endDate: end);
 
-    final cleaning = await range(isFrame ? Col.frameCleaning : Col.sheetCleaning);
-    final tools = await range(isFrame ? Col.frameToolsCount : Col.sheetToolsCount);
-    final efficiency = await range(isFrame ? Col.frameProductionWeight : Col.sheetRunningFeet);
-    final packing = await range(isFrame ? Col.frameShiftPacking : Col.sheetShiftPacking);
+    final cleaning = await range(
+      isFrame ? Col.frameCleaning : Col.sheetCleaning,
+    );
+    final tools = await range(
+      isFrame ? Col.frameToolsCount : Col.sheetToolsCount,
+    );
+    final efficiency = await range(
+      isFrame ? Col.frameProductionWeight : Col.sheetRunningFeet,
+    );
+    final packing = await range(
+      isFrame ? Col.frameShiftPacking : Col.sheetShiftPacking,
+    );
     final writing = await _reports.list(
       isFrame ? Col.frameWritingEfficiency : Col.sheetWritingEfficiency,
       equalsField: 'operatorId',
@@ -90,14 +117,28 @@ class SalaryRemoteDataSourceImpl implements SalaryRemoteDataSource {
       endDate: end,
     );
 
-    final a = _avg(cleaning.map((r) => r.real('percentage')));
-    final b = _avg(tools.map((r) => r.real('percentageAvailable')));
-    final c = _avg(
-      efficiency.where((r) => r.str('createdBy') == operatorId).map((r) => r.real('efficiencyPercentage')),
+    final a = _avg(
+      cleaning.where(onAssignedMachine).map((r) => r.real('percentage')),
     );
-    final d = _avg(packing.map((r) => r.real('qualityAcceptancePercentage')));
-    final e = _avg(packing.map((r) => r.real('packingEfficiency')));
-    final f = writing.isEmpty ? 0.0 : _avg(writing.map((r) => r.integer('score').toDouble())) / 5 * 100;
+    final b = _avg(
+      tools.where(onAssignedMachine).map((r) => r.real('percentageAvailable')),
+    );
+    final c = _avg(
+      efficiency
+          .where((r) => r.str('createdBy') == operatorId)
+          .map((r) => r.real('efficiencyPercentage')),
+    );
+    final d = _avg(
+      packing
+          .where(onAssignedMachine)
+          .map((r) => r.real('qualityAcceptancePercentage')),
+    );
+    final e = _avg(
+      packing.where(onAssignedMachine).map((r) => r.real('packingEfficiency')),
+    );
+    final f = writing.isEmpty
+        ? 0.0
+        : _avg(writing.map((r) => r.integer('score').toDouble())) / 5 * 100;
     return {'a': a, 'b': b, 'c': c, 'd': d, 'e': e, 'f': f};
   }
 
@@ -111,17 +152,37 @@ class SalaryRemoteDataSourceImpl implements SalaryRemoteDataSource {
 
   @override
   Future<void> saveSalaryCalculation(SalaryCalculation calc) async {
-    await _reports.add(Col.salaryCalculations, {
-      'operatorId': calc.operatorId,
-      'operatorName': calc.operatorName,
-      'year': calc.year,
-      'month': calc.month,
-      'a': calc.a, 'b': calc.b, 'c': calc.c, 'd': calc.d, 'e': calc.e, 'f': calc.f,
-      'wA': calc.wA, 'wB': calc.wB, 'wC': calc.wC, 'wD': calc.wD, 'wE': calc.wE, 'wF': calc.wF,
-      'multiplier': calc.multiplier,
-      'fixedSalary': calc.fixedSalary,
-      'calculatedSalary': calc.calculatedSalary,
-    });
+    // Deterministic id: one saved calculation per operator per month. Using
+    // `set` (not `add`) makes recalculation overwrite instead of appending
+    // duplicates.
+    final id =
+        '${calc.operatorId}_${calc.year}-${calc.month.toString().padLeft(2, '0')}';
+    await _db
+        .collection(Col.salaryCalculations)
+        .doc(id)
+        .set(
+          _reports.stamp({
+            'operatorId': calc.operatorId,
+            'operatorName': calc.operatorName,
+            'year': calc.year,
+            'month': calc.month,
+            'a': calc.a,
+            'b': calc.b,
+            'c': calc.c,
+            'd': calc.d,
+            'e': calc.e,
+            'f': calc.f,
+            'wA': calc.wA,
+            'wB': calc.wB,
+            'wC': calc.wC,
+            'wD': calc.wD,
+            'wE': calc.wE,
+            'wF': calc.wF,
+            'multiplier': calc.multiplier,
+            'fixedSalary': calc.fixedSalary,
+            'calculatedSalary': calc.calculatedSalary,
+          }),
+        );
   }
 
   SalaryCalculation _calc(DocRow s) => SalaryCalculation(
@@ -130,10 +191,18 @@ class SalaryRemoteDataSourceImpl implements SalaryRemoteDataSource {
     operatorName: s.str('operatorName'),
     year: s.integer('year'),
     month: s.integer('month'),
-    a: s.real('a'), b: s.real('b'), c: s.real('c'),
-    d: s.real('d'), e: s.real('e'), f: s.real('f'),
-    wA: s.real('wA'), wB: s.real('wB'), wC: s.real('wC'),
-    wD: s.real('wD'), wE: s.real('wE'), wF: s.real('wF'),
+    a: s.real('a'),
+    b: s.real('b'),
+    c: s.real('c'),
+    d: s.real('d'),
+    e: s.real('e'),
+    f: s.real('f'),
+    wA: s.real('wA'),
+    wB: s.real('wB'),
+    wC: s.real('wC'),
+    wD: s.real('wD'),
+    wE: s.real('wE'),
+    wF: s.real('wF'),
     multiplier: s.real('multiplier'),
     fixedSalary: s.real('fixedSalary'),
     calculatedSalary: s.real('calculatedSalary'),
@@ -154,7 +223,10 @@ class SalaryRemoteDataSourceImpl implements SalaryRemoteDataSource {
   }
 
   @override
-  Future<List<SalaryCalculation>> getCalculationsForMonth(int year, int month) async {
+  Future<List<SalaryCalculation>> getCalculationsForMonth(
+    int year,
+    int month,
+  ) async {
     final snap = await _db
         .collection(Col.salaryCalculations)
         .where('year', isEqualTo: year)

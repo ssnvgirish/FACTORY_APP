@@ -1,24 +1,421 @@
 rules_version = '2';
+
+// Firestore security rules for the factory QC app.
+//
+// Identity model (read this before changing ownership rules):
+//   A user's *app identity* is the `uid` field of their users/{authUid}
+//   document — which today is their normalized phone number. Report documents
+//   store that value in `createdBy` / `operatorId`, NOT the Firebase Auth UID.
+//   Ownership checks therefore compare against `profile().uid`, never against
+//   `request.auth.uid`.
+//
+// Not yet enforced here (tracked in the architecture review):
+//   * machine-scoped *reads* — rules cannot filter list queries, so any active
+//     user can still read reports for machines they are not assigned to;
+//   * stock counter integrity — `stock_*` is still written in the same client
+//     batch as the report, so it is only restricted to active users. Moving it
+//     to a Cloud Function is the follow-up;
+//   * salary value validation — salary writes are restricted to managers, but
+//     the numbers themselves are computed client-side.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ── Profile helpers ──────────────────────────────────────────
+
+    function userDoc(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
 
     function signedIn() {
       return request.auth != null;
     }
 
+    // The caller's profile. A missing profile makes this error, which Firestore
+    // treats as a denial — deleted accounts cannot keep writing.
+    function profile() {
+      return get(userDoc(request.auth.uid)).data;
+    }
+
+    function active() {
+      return signedIn() && profile().isActive == true;
+    }
+
+    function identity() {
+      return profile().uid;
+    }
+
+    function hasRole(role) {
+      return role in profile().roles;
+    }
+
     function isAdmin() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && 'admin' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.roles;
+      return active() && hasRole('admin');
     }
 
-    function adminOnly(collection) {
-      return collection == 'users' || collection.matches('master_.*');
+    function isPlantManager() {
+      return active() && hasRole('plant_manager');
     }
 
+    function isManager() {
+      return isAdmin() || isPlantManager();
+    }
+
+    function isFrameSenior() {
+      return active() && hasRole('frames_senior_operator');
+    }
+
+    function isSheetSenior() {
+      return active() && hasRole('sheet_senior_operator');
+    }
+
+    function isAnySenior() {
+      return isFrameSenior() || isSheetSenior();
+    }
+
+    function isPackingSupervisor() {
+      return active() && hasRole('quality_packing_supervisor');
+    }
+
+    function isMachineOperator() {
+      return active() && hasRole('machine_operator');
+    }
+
+    // ── Machine authorization ────────────────────────────────────
+
+    function machine() {
+      return request.resource.data.machineNumber;
+    }
+
+    function assigned(machineNumber) {
+      return isMachineOperator() && machineNumber in profile().assignedMachines;
+    }
+
+    function canWriteFrameMachine(machineNumber) {
+      return isManager() || isFrameSenior() || assigned(machineNumber);
+    }
+
+    function canWriteSheetMachine(machineNumber) {
+      return isManager() || isSheetSenior() || assigned(machineNumber);
+    }
+
+    function canWriteScrapMachine(machineNumber) {
+      return isManager() || isAnySenior() || assigned(machineNumber);
+    }
+
+    function canModerateFrameMachine(machineNumber) {
+      return isManager() || isFrameSenior();
+    }
+
+    function canModerateSheetMachine(machineNumber) {
+      return isManager() || isSheetSenior();
+    }
+
+    function canModerateScrapMachine(machineNumber) {
+      return isManager() || isAnySenior();
+    }
+
+    // ── Field validation ─────────────────────────────────────────
+
+    function validDate(value) {
+      return value is string && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function validMachineNumber(value) {
+      return value is string && value.size() > 0 && value.size() <= 64;
+    }
+
+    function ownsNewReport() {
+      return request.resource.data.createdBy == identity();
+    }
+
+    function ownsExistingReport() {
+      return resource.data.createdBy == identity();
+    }
+
+    // Writing-efficiency records carry `operatorId` instead of `createdBy`.
+    function ownsExistingOperator() {
+      return resource.data.operatorId == identity();
+    }
+
+    // Operators may delete their own production-details report (and its
+    // derived weight / writing-efficiency docs, which share the same
+    // machine/date/shift key) only inside the 1-hour edit window; the app
+    // re-creates them (delete + insert), so stock is reversed and re-applied.
+    function withinCreatedWindow() {
+      return ownsExistingReport()
+        && resource.data.submittedAt is timestamp
+        && request.time < resource.data.submittedAt + duration.value(1, 'h');
+    }
+
+    function withinOperatorWindow() {
+      return ownsExistingOperator()
+        && resource.data.submittedAt is timestamp
+        && request.time < resource.data.submittedAt + duration.value(1, 'h');
+    }
+
+    // Common invariants for every created report document.
+    function validReportCreate() {
+      return ownsNewReport()
+        && validMachineNumber(machine())
+        && validDate(request.resource.data.date);
+    }
+
+    // ── Master / reference tables ────────────────────────────────
+    // Readable by active users, writable by admins only. Any collection that
+    // is not named `master_*` is denied by this match (conditions are false),
+    // including future collections that nobody has written a policy for yet.
     match /{collection}/{docId} {
-      allow read: if signedIn();
-      allow write: if adminOnly(collection) ? isAdmin() : signedIn();
+      allow read: if collection.matches('^master_.*') && active();
+      allow write: if collection.matches('^master_.*') && isAdmin();
+    }
+
+    // ── Users ────────────────────────────────────────────────────
+    // A deactivated user must still be able to read their own profile during
+    // sign-in, otherwise the app cannot report "account deactivated".
+    match /users/{uid} {
+      allow read: if (signedIn() && request.auth.uid == uid) || active();
+      allow create: if isAdmin()
+        && request.resource.data.uid is string
+        && request.resource.data.roles is list;
+      allow update, delete: if isAdmin();
+    }
+
+    // ── Salary ───────────────────────────────────────────────────
+    // Read stays open to active users for now (the salary page is not yet
+    // role-guarded in the router); writes are managers-only.
+    match /salary_calculations/{docId} {
+      allow read: if active();
+      allow write: if isManager();
+    }
+
+    match /scrap_salary_calculations/{docId} {
+      allow read: if active();
+      allow write: if isManager();
+    }
+
+    // ── Stock counters ───────────────────────────────────────────
+    // Written in the same client batch as the report that changes them.
+    // Restricted to active users and to the expected shape; server-side
+    // ownership of these counters is a follow-up.
+    match /stock_totals/{kind} {
+      allow read: if active();
+      allow create, update: if active()
+        && request.resource.data.keys().hasAny(['totalProduced', 'totalPacked', 'totalRejected']);
+      allow delete: if isManager();
+    }
+
+    match /stock_variants/{variantId} {
+      allow read: if active();
+      allow create, update: if active()
+        && request.resource.data.keys().hasAny(['produced', 'packed', 'rejected']);
+      allow delete: if isManager();
+    }
+
+    // ═════════════════════════════════════════════════════════════
+    // FRAMES
+    // ═════════════════════════════════════════════════════════════
+
+    match /frame_cleaning_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteFrameMachine(machine());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber);
+    }
+
+    match /frame_tools_count_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteFrameMachine(machine());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber);
+    }
+
+    match /frame_health_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteFrameMachine(machine());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber);
+    }
+
+    match /frame_production_details_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteFrameMachine(machine());
+      allow update: if canModerateFrameMachine(resource.data.machineNumber);
+      // The edit flow is delete + re-create inside the 1-hour window.
+      allow delete: if canModerateFrameMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && canWriteFrameMachine(resource.data.machineNumber));
+    }
+
+    match /frame_production_weight_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteFrameMachine(machine());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber)
+        || withinCreatedWindow();
+    }
+
+    match /frame_shift_packing_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && (canWriteFrameMachine(machine()) || isPackingSupervisor());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber)
+        || isPackingSupervisor();
+    }
+
+    match /frame_writing_efficiencies/{docId} {
+      allow read: if active();
+      // Generated on behalf of the submitter: operatorId must be the caller.
+      allow create: if active()
+        && request.resource.data.operatorId == identity()
+        && validMachineNumber(machine())
+        && validDate(request.resource.data.date)
+        && canWriteFrameMachine(machine());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber)
+        || withinOperatorWindow();
+    }
+
+    match /frame_customer_rejection_reports/{docId} {
+      allow read: if active();
+      // `date` is not stored on rejection reports; the query field is
+      // originalProductionDate.
+      allow create: if active()
+        && ownsNewReport()
+        && validMachineNumber(machine())
+        && validDate(request.resource.data.originalProductionDate)
+        && canWriteFrameMachine(machine());
+      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber);
+    }
+
+    // ═════════════════════════════════════════════════════════════
+    // SHEETS
+    // ═════════════════════════════════════════════════════════════
+
+    match /sheet_cleaning_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteSheetMachine(machine());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber);
+    }
+
+    match /sheet_tools_count_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteSheetMachine(machine());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber);
+    }
+
+    match /sheet_health_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteSheetMachine(machine());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber);
+    }
+
+    match /sheet_production_details_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteSheetMachine(machine());
+      allow update: if canModerateSheetMachine(resource.data.machineNumber);
+      allow delete: if canModerateSheetMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && canWriteSheetMachine(resource.data.machineNumber));
+    }
+
+    match /sheet_running_feet_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteSheetMachine(machine());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber)
+        || withinCreatedWindow();
+    }
+
+    match /sheet_shift_packing_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && (canWriteSheetMachine(machine()) || isPackingSupervisor());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber)
+        || isPackingSupervisor();
+    }
+
+    match /sheet_writing_efficiencies/{docId} {
+      allow read: if active();
+      allow create: if active()
+        && request.resource.data.operatorId == identity()
+        && validMachineNumber(machine())
+        && validDate(request.resource.data.date)
+        && canWriteSheetMachine(machine());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber)
+        || withinOperatorWindow();
+    }
+
+    match /sheet_customer_rejection_reports/{docId} {
+      allow read: if active();
+      // Sheets do not persist rejectionDate; only the production date.
+      allow create: if active()
+        && ownsNewReport()
+        && validMachineNumber(machine())
+        && validDate(request.resource.data.originalProductionDate)
+        && canWriteSheetMachine(machine());
+      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber);
+    }
+
+    // ═════════════════════════════════════════════════════════════
+    // SCRAP / REGRIND
+    // ═════════════════════════════════════════════════════════════
+
+    match /scrap_cleaning_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteScrapMachine(machine());
+      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber);
+    }
+
+    match /scrap_tools_count_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteScrapMachine(machine());
+      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber);
+    }
+
+    match /scrap_machine_health_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteScrapMachine(machine());
+      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber);
+    }
+
+    match /scrap_production_details_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteScrapMachine(machine());
+      allow update: if canModerateScrapMachine(resource.data.machineNumber);
+      allow delete: if canModerateScrapMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && canWriteScrapMachine(resource.data.machineNumber));
+    }
+
+    match /scrap_production_weight_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteScrapMachine(machine());
+      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber)
+        || withinCreatedWindow();
+    }
+
+    match /scrap_writing_efficiencies/{docId} {
+      allow read: if active();
+      allow create: if active()
+        && request.resource.data.operatorId == identity()
+        && validMachineNumber(machine())
+        && validDate(request.resource.data.date)
+        && canWriteScrapMachine(machine());
+      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber)
+        || withinOperatorWindow();
+    }
+
+    match /scrap_quality_reports/{docId} {
+      allow read: if active();
+      allow create: if active() && validReportCreate()
+        && canWriteScrapMachine(machine());
+      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber);
     }
   }
 }

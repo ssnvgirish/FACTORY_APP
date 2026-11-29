@@ -74,8 +74,14 @@ class ScrapRegrindRepositoryImpl implements ScrapRegrindRepository {
 
   @override
   Future<void> submitProductionDetailsReport(
-    ScrapProductionDetailsReport report,
-  ) => remoteDataSource.submitProductionDetailsReport(report);
+    ScrapProductionDetailsReport report, {
+    ScrapProductionWeightReport? weightReport,
+    ScrapReportWritingEfficiency? writingEfficiency,
+  }) => remoteDataSource.submitProductionDetailsReport(
+    report,
+    weightReport: weightReport,
+    writingEfficiency: writingEfficiency,
+  );
 
   @override
   Future<List<ScrapProductionDetailsReport>> getProductionDetailsReports({

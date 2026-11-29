@@ -49,10 +49,12 @@ class AppRouter {
   final AuthBloc authBloc;
   late final GoRouter router;
 
-  AppRouter({required this.authBloc}) {
+  /// A broadcast stream of auth state. Passed in (rather than read from the
+  /// bloc) so it can be shared with other listeners (e.g. config reload).
+  AppRouter({required this.authBloc, Stream<AuthState>? authStream}) {
     router = GoRouter(
       initialLocation: '/splash',
-      refreshListenable: GoRouterRefreshStream(authBloc.stream),
+      refreshListenable: GoRouterRefreshStream(authStream ?? authBloc.stream),
       redirect: (context, state) {
         final authState = authBloc.state;
         final isAuthenticated = authState is AuthAuthenticated;

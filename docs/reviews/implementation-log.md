@@ -1,0 +1,114 @@
+# Implementation Log
+
+Sequenced remediation of the findings in `docs/reviews/2026-11-29-architecture-and-implementation-review.md`. One iteration at a time; each is verified before the next starts.
+
+## Iteration 1 — Firestore security rules (P0-1) ✅
+
+**Changed**
+- `firestore.rules` — replaced the single wildcard (`allow write: if signedIn()`) with per-collection policies:
+  - `users` — self-read (so deactivation is still detectable at sign-in) + active-user read; admin-only write.
+  - `master_*` — active-user read, admin-only write (the `/{collection}/{docId}` wildcard now *denies* any collection that isn't `master_*`).
+  - every frame/sheet/scrap report collection — active-user read; create only when `createdBy`/`operatorId` equals the caller's app identity (`users/{authUid}.uid`, the normalized phone), the machine number is well-formed, the date matches `yyyy-MM-dd`, and the caller's role allows that machine (manager > section senior > packing supervisor for packing > machine operator limited to `assignedMachines`). Update/delete is manager/senior-only, except production-details can be deleted by the owner inside the 1-hour edit window (matching the app's delete+recreate edit flow).
+  - `salary_calculations` / `scrap_salary_calculations` — manager-only write; active-user read (read is left open until the router is role-guarded, a later iteration).
+  - `stock_totals` / `stock_variants` — active-user read/write with a shape check (report writes still need client-side stock increments in the same batch; server-side ownership of counters is tracked as a follow-up).
+- `tools/firestore-rules-test/rules.test.js` — rewritten from 3 assertions (which *encoded* the permissive behaviour) to 25 allow/deny cases covering ownership, machine scoping, senior boundaries, packing-supervisor scope, edit window, deactivation, role escalation, salary writes, and the actual report+stock batch shape.
+
+**Verification**
+- `firebase emulators:exec --only firestore "node --test tools/firestore-rules-test/rules.test.js"` → **25/25 pass**.
+- `flutter pub get` (restored a stale package graph; 20 firestore-dependent test files were failing to compile in the review sandbox before this).
+- `flutter test` → **435/435 pass** (baseline before the Dart write-path changes begin).
+
+**Known remaining risk (documented, not a regression)**
+- A pre-existing report whose `createdBy` does not equal the author's `users/{authUid}.uid` (data drift) can no longer be owner-edited, though managers/seniors can still moderate it and it stays readable. Confirm no such drift before deploying.
+- Machine-scoped *reads* are not yet enforced (rules cannot filter list queries); this is a client + query-shape change in a later iteration.
+
+**Next:** Iteration 2 — deterministic document ids + single-transaction submit/delete with derived-report cascade for frame production details (P0-3, P0-4, P0-7 groundwork).
+
+## Iteration 2 — Atomic, idempotent production-details write path (frames) (P0-3, P0-4, partial P0-7) ✅
+
+**Changed**
+- `lib/core/data/firestore_support.dart` — added a shared `slug()` helper for deterministic doc ids.
+- `lib/core/data/stock_ledger.dart` — added `StockLedger.applyTx(...)`, a read-modify-write transaction variant that writes plain numbers (not `FieldValue.increment`) so it also works in test fakes and is idempotent across transaction retries.
+- `lib/features/frames/data/datasources/frame_remote_datasource.dart`
+  - Production details, production weight, and writing-efficiency docs now use **deterministic ids** keyed by `machine + date + shift`.
+  - `submitProductionDetailsReport(...)` now writes the report + stock delta + weight report + writing-efficiency in **one `runTransaction`**, reversing any doc it replaces (edit or duplicate) so a retry/duplicate submit cannot double-count stock.
+  - `deleteProductionDetailsReport(...)` cascades: reverses stock and deletes the derived weight + writing-efficiency docs in the same transaction.
+  - `timeOfChange` is now persisted on frame production line items (previously collected then silently dropped).
+- `lib/features/frames/domain/repositories/frame_repository.dart` + impl — `submitProductionDetailsReport` now accepts `weightReport`, `writingEfficiency`, `replaceId`.
+- `lib/features/frames/presentation/bloc/frame_reports_bloc.dart` — the production submit no longer does 5 sequential writes; `_deriveWeightReport`/`_deriveWritingEfficiency` are now pure functions whose results are committed atomically.
+- `firestore.rules` — derived weight/running-feet and writing-efficiency docs now allow owner delete inside the 1-hour edit window (needed because the edit transaction deletes the old derived docs).
+
+**Verification**
+- `flutter test` → **439/439 pass** (added 4 datasource regression tests: idempotent resubmit, edit-via-replaceId, cascade delete, timeOfChange round-trip; updated 2 bloc stubs to the new signature).
+- `flutter analyze lib test` → no new issues (5 pre-existing deprecation infos only).
+- `firebase emulators:exec ... rules.test.js` → **27/27 pass** (added owner edit-window delete tests for derived reports).
+
+**Note / follow-up**
+- The efficiency formula (proportional 12-hour split + hardcoded 0 maintenance weight) is intentionally unchanged here and marked `TODO(P0-7)` — fixing it needs the health-report maintenance duration and a confirmed target formula; that's a separate iteration.
+- Legacy derived weight/efficiency docs created before this change had random ids and cannot be cascade-deleted (no link); they'll need a one-time cleanup when convenient.
+- Only **frames** is done; sheets and scrap still use the old non-atomic path — that's the next iteration.
+
+## Iteration 3 — Atomic/idempotent write path for sheets and scrap ✅
+
+**Changed**
+- `lib/features/sheets/**` — ported the frames transaction pattern:
+  - `sheet_remote_datasource.dart`: deterministic ids (`machine+date+shift`) for sheet production details, running-feet, and writing-efficiency; `submitProductionDetailsReport(report, {runningFeetReport, writingEfficiency, replaceId})` now writes the report + stock delta (read-modify-write via `StockLedger.applyTx`) + running-feet + efficiency in one `runTransaction`; `deleteProductionDetailsReport` cascades.
+  - `sheet_repository.dart`/impl and `sheet_reports_bloc.dart`: `_deriveRunningFeetReport`/`_deriveWritingEfficiency` are now pure functions committed atomically (no more 4-step delete→insert→derive→derive).
+- `lib/features/scrap_regrind/**` — same treatment (scrap production details has no stock, so the transaction is details + weight + efficiency):
+  - deterministic ids + single `runTransaction` submit, cascade delete, `_deriveWeightReport`/`_deriveWritingEfficiency` pure.
+
+**Verification**
+- `flutter test` → **441/441 pass** (added sheets + scrap idempotency/cascade regression tests).
+- `flutter analyze lib test` → no new issues.
+- Firestore rules tests → **27/27 pass**.
+
+**Note**
+- The efficiency formula is still the old proportional-split + hardcoded-0-maintenance (marked `TODO(P0-7)`) across all three features — deferred to a dedicated iteration.
+- All three features now share the identical write-path shape; this is the natural seam for the future `ReportDefinition`/`ReportStore` consolidation.
+
+## Iteration 4a — Salary persistence + scrap salary page reachable ✅
+
+**Changed**
+- `lib/features/salary/data/datasources/salary_remote_datasource.dart` — `saveSalaryCalculation` now writes to a deterministic id (`{operatorId}_{YYYY-MM}`) via `set`, so recalculation overwrites instead of appending duplicate `salary_calculations` rows.
+- `lib/features/scrap_regrind/data/datasources/scrap_regrind_remote_datasource.dart` — same deterministic-id save for scrap salary.
+- `lib/features/scrap_regrind/presentation/pages/scrap_salary_page.dart` — added an operator dropdown (loaded from the users collection, filtered to active machine operators) so the previously-unreachable scrap salary page actually loads a calculation; auto-selects when there is exactly one operator.
+
+**Verification**
+- `flutter test` → **443/443 pass** (added "saving twice does not duplicate" tests for both salary and scrap).
+- `flutter analyze lib test` → no new issues.
+
+**Blocked for decision (see message to user):**
+- Weightage label/usage mismatch (wC is labelled "Machine Health" but applied to production efficiency) — needs the business to confirm which mapping is authoritative before payroll math changes.
+- How the evaluated operator should be captured for cleaning/tools/packing/quality reports (auto-derive from machine assignment vs an explicit picker in each form).
+
+## Iteration 4b — Salary operator attribution + weightage labels ✅
+
+**Business decisions confirmed by the user:**
+- Weightages: keep the current math; fix the labels/comments to match it.
+- Evaluated operator: auto-derive from the report's machine via `users.assignedMachines` (no schema/UI change).
+
+**Changed**
+- `lib/core/constants/app_constants.dart` + `lib/core/utils/master_table_seeder.dart` — corrected the wC/wD/wE/wF labels to match what `Calculations.totalSalaryMultiplier` actually applies them to (Production Efficiency / Quality Acceptance / Packing Efficiency / Report Writing Efficiency). No number changed.
+- `lib/features/salary/data/datasources/salary_remote_datasource.dart` — `getOperatorAggregates` now attributes cleaning/tools/packing averages to the operator via their `assignedMachines` (was factory-wide). `c` stays `createdBy == operatorId`, `f` stays `operatorId`.
+- `lib/features/scrap_regrind/data/datasources/scrap_regrind_remote_datasource.dart` — `getMonthlyAggregates` attributes a/b/e/g via assigned machines and `f` via `operatorId` (was: only the *first* assigned machine).
+- `lib/features/{frames,sheets}/data/repositories/*_repository_impl.dart` + interfaces + `report_results_page.dart` — the operator-wise report aggregates now take `assignedMachines` and filter cleaning/tools/packing by machine (was: `createdBy == operatorId`, which returned ~0 for those variables because the evaluator is the senior operator, not the operator).
+
+**Verification**
+- `flutter test` → **443/443 pass** (salary test updated to assert machine-scoped attribution with a second machine explicitly excluded).
+- `flutter analyze lib test` → no new issues.
+
+**Still open (deferred, tracked in review):**
+- The efficiency *formula* (proportional 12-hour split, maintenance weight = 0) remains `TODO(P0-7)` across frames/sheets/scrap.
+- Legacy duplicate `salary_calculations` rows created before the deterministic-id fix still exist; new saves are deduped but a one-time cleanup was not run.
+
+## Iteration 5 — Config reactivity + load-after-auth ✅
+
+**Changed**
+- `lib/main.dart` — config now also reloads on `AuthAuthenticated` (a fresh install that couldn't read Firestore while signed-out picks up backend master tables after login, instead of staying on defaults). One broadcast auth stream is shared by the router and this listener.
+- `lib/core/router/app_router.dart` — `AppRouter` accepts an optional pre-broadcast `authStream` so it doesn't fight other listeners over the bloc's single-subscription stream.
+- `lib/features/frames/presentation/bloc/frame_reports_bloc.dart` / `sheets/.../sheet_reports_bloc.dart` — `frameTargets`/`sheetTargets` changed from a captured `Map` to a `Map Function()`, read at derivation time, so admin edits to target tables now take effect without an app restart.
+- `lib/core/di/injection.dart` — passes `() => sl<DropdownConfigProvider>().frameTargets` / `.sheetTargets`.
+
+**Verification**
+- `flutter test` → **443/443 pass** (updated 6 test files' constructor args to the closure form).
+- `flutter analyze lib test` → no new issues.

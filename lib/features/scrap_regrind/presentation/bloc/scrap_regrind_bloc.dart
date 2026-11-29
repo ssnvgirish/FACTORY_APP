@@ -837,20 +837,34 @@ class ScrapRegrindBloc extends Bloc<ScrapRegrindEvent, ScrapRegrindState> {
         );
         return;
       }
-      await scrapRegrindRepository.submitProductionDetailsReport(event.report);
-      await _generateScrapWeightReport(event.report);
-      await _generateWritingEfficiency(event.report);
+
+      // Derived reports are computed here (pure) and persisted atomically with
+      // the source report in a single transaction.
+      final weightReport = _deriveWeightReport(event.report);
+      final efficiency = _deriveWritingEfficiency(event.report);
+
+      await scrapRegrindRepository.submitProductionDetailsReport(
+        event.report,
+        weightReport: weightReport,
+        writingEfficiency: efficiency,
+      );
       emit(ScrapRegrindSubmitted('Production details report submitted'));
     } catch (e) {
       emit(ScrapRegrindError(e.toString()));
     }
   }
 
-  Future<void> _generateScrapWeightReport(
+  /// Computes a [ScrapProductionWeightReport] derived from the submitted
+  /// production details. Pure — the caller persists it atomically with the
+  /// source report. Returns null for machines with no configured target rate.
+  ScrapProductionWeightReport? _deriveWeightReport(
     ScrapProductionDetailsReport report,
-  ) async {
+  ) {
     final targetPerHour = ddp.scrapTargets[report.machineNumber] ?? 0;
-    if (targetPerHour <= 0) return;
+    if (targetPerHour <= 0) return null;
+
+    // TODO(P0-7): credit maintenance weight from the health report for the
+    // same machine/date/shift instead of hardcoding 0.
     const shiftHours = 12.0;
     const maintenanceHours = 0.0;
     final targetWeight = Calculations.scrapTargetWeight(
@@ -867,36 +881,33 @@ class ScrapRegrindBloc extends Bloc<ScrapRegrindEvent, ScrapRegrindState> {
       totalWeight,
       targetWeight,
     );
-    await scrapRegrindRepository.submitProductionWeightReport(
-      ScrapProductionWeightReport(
-        date: report.date,
-        machineNumber: report.machineNumber,
-        shift: report.shift,
-        totalProductionWeight: report.totalProductionWeight,
-        maintenanceWeight: maintenanceWeight,
-        totalWeight: totalWeight,
-        targetWeight: targetWeight,
-        efficiencyPercentage: efficiency,
-        createdBy: report.createdBy,
-      ),
+
+    return ScrapProductionWeightReport(
+      date: report.date,
+      machineNumber: report.machineNumber,
+      shift: report.shift,
+      totalProductionWeight: report.totalProductionWeight,
+      maintenanceWeight: maintenanceWeight,
+      totalWeight: totalWeight,
+      targetWeight: targetWeight,
+      efficiencyPercentage: efficiency,
+      createdBy: report.createdBy,
     );
   }
 
-  Future<void> _generateWritingEfficiency(
+  ScrapReportWritingEfficiency _deriveWritingEfficiency(
     ScrapProductionDetailsReport report,
-  ) async {
+  ) {
     final submittedAt = report.submittedAt ?? DateTime.now();
     final shiftEnd = Calculations.shiftEndTime(report.date, report.shift);
-    await scrapRegrindRepository.submitWritingEfficiency(
-      ScrapReportWritingEfficiency(
-        date: report.date,
-        machineNumber: report.machineNumber,
-        shift: report.shift,
-        submittedAt: submittedAt,
-        shiftEndTime: shiftEnd,
-        score: Calculations.reportWritingScore(submittedAt, shiftEnd),
-        operatorId: report.createdBy,
-      ),
+    return ScrapReportWritingEfficiency(
+      date: report.date,
+      machineNumber: report.machineNumber,
+      shift: report.shift,
+      submittedAt: submittedAt,
+      shiftEndTime: shiftEnd,
+      score: Calculations.reportWritingScore(submittedAt, shiftEnd),
+      operatorId: report.createdBy,
     );
   }
 

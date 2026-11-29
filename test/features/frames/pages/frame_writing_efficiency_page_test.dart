@@ -51,7 +51,7 @@ void main() {
     ).thenAnswer((_) async => records);
     final bloc = FrameReportsBloc(
       frameRepository: frameRepository,
-      frameTargets: const {},
+      frameTargets: () => const {},
     );
     addTearDown(bloc.close);
 
@@ -112,7 +112,7 @@ void main() {
     ).thenAnswer((_) async => records);
     final bloc = FrameReportsBloc(
       frameRepository: frameRepository,
-      frameTargets: const {},
+      frameTargets: () => const {},
     );
     addTearDown(bloc.close);
 

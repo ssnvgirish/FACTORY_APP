@@ -73,11 +73,23 @@ class MasterTableSeeder {
       AppConstants.allRoles,
       displayName: (c) => AppConstants.roleDisplayNames[c] ?? c,
     );
-    await items(MasterTableType.frameSections, AppConstants.defaultFrameSections);
-    await items(MasterTableType.frameDensities, AppConstants.defaultFrameDensities);
+    await items(
+      MasterTableType.frameSections,
+      AppConstants.defaultFrameSections,
+    );
+    await items(
+      MasterTableType.frameDensities,
+      AppConstants.defaultFrameDensities,
+    );
     await items(MasterTableType.frameColors, AppConstants.defaultFrameColors);
-    await items(MasterTableType.sheetThicknesses, AppConstants.defaultSheetThicknesses);
-    await items(MasterTableType.sheetDensities, AppConstants.defaultSheetDensities);
+    await items(
+      MasterTableType.sheetThicknesses,
+      AppConstants.defaultSheetThicknesses,
+    );
+    await items(
+      MasterTableType.sheetDensities,
+      AppConstants.defaultSheetDensities,
+    );
     await items(MasterTableType.sheetColors, AppConstants.defaultSheetColors);
 
     // Maintenance items share one table; frame and scrap rows keep one running order.
@@ -109,7 +121,12 @@ class MasterTableSeeder {
         await run(
           () => ds.insertWeightEntry(
             MasterLookupType.frameWeights,
-            MasterWeightEntry(id: '', key1: section.key, key2: density.key, weight: density.value),
+            MasterWeightEntry(
+              id: '',
+              key1: section.key,
+              key2: density.key,
+              weight: density.value,
+            ),
           ),
         );
       }
@@ -119,7 +136,12 @@ class MasterTableSeeder {
         await run(
           () => ds.insertWeightEntry(
             MasterLookupType.sheetWeights,
-            MasterWeightEntry(id: '', key1: thickness.key, key2: density.key, weight: density.value),
+            MasterWeightEntry(
+              id: '',
+              key1: thickness.key,
+              key2: density.key,
+              weight: density.value,
+            ),
           ),
         );
       }
@@ -129,7 +151,12 @@ class MasterTableSeeder {
         await run(
           () => ds.insertTargetEntry(
             MasterLookupType.frameTargets,
-            MasterTargetEntry(id: '', key: section.key, density: density.key, target: density.value),
+            MasterTargetEntry(
+              id: '',
+              key: section.key,
+              density: density.key,
+              target: density.value,
+            ),
           ),
         );
       }
@@ -139,7 +166,12 @@ class MasterTableSeeder {
         await run(
           () => ds.insertTargetEntry(
             MasterLookupType.sheetTargets,
-            MasterTargetEntry(id: '', key: thickness.key, density: density.key, target: density.value),
+            MasterTargetEntry(
+              id: '',
+              key: thickness.key,
+              density: density.key,
+              target: density.value,
+            ),
           ),
         );
       }
@@ -157,16 +189,25 @@ class MasterTableSeeder {
     const salaryLabels = {
       'wA': 'Machine Cleaning',
       'wB': 'Tools Count',
-      'wC': 'Machine Health',
-      'wD': 'Production Efficiency',
-      'wE': 'Report Writing',
-      'wF': 'Quality / Packing',
+      'wC': 'Production Efficiency',
+      'wD': 'Quality Acceptance',
+      'wE': 'Packing Efficiency',
+      'wF': 'Report Writing Efficiency',
     };
     final existing = {
-      'frame_sheet': (await ds.getSalaryWeightages()).map((e) => e.variable).toSet(),
-      'scrap': (await ds.getSalaryWeightages(category: 'scrap')).map((e) => e.variable).toSet(),
+      'frame_sheet': (await ds.getSalaryWeightages())
+          .map((e) => e.variable)
+          .toSet(),
+      'scrap': (await ds.getSalaryWeightages(
+        category: 'scrap',
+      )).map((e) => e.variable).toSet(),
     };
-    Future<void> weightage(String category, String variable, String label, double pct) async {
+    Future<void> weightage(
+      String category,
+      String variable,
+      String label,
+      double pct,
+    ) async {
       if (existing[category]!.contains(variable)) {
         skipped++;
         return;
@@ -174,16 +215,31 @@ class MasterTableSeeder {
       await run(
         () => ds.insertSalaryWeightage(
           MasterSalaryWeightageEntry(
-            id: '', variable: variable, label: label, category: category, percentage: pct,
+            id: '',
+            variable: variable,
+            label: label,
+            category: category,
+            percentage: pct,
           ),
         ),
       );
     }
 
     for (final e in AppConstants.defaultSalaryWeightages.entries) {
-      await weightage('frame_sheet', e.key, salaryLabels[e.key] ?? e.key, e.value);
+      await weightage(
+        'frame_sheet',
+        e.key,
+        salaryLabels[e.key] ?? e.key,
+        e.value,
+      );
     }
-    const scrapSalary = {'wA': 15.0, 'wB': 10.0, 'wE': 30.0, 'wF': 20.0, 'wG': 25.0};
+    const scrapSalary = {
+      'wA': 15.0,
+      'wB': 10.0,
+      'wE': 30.0,
+      'wF': 20.0,
+      'wG': 25.0,
+    };
     const scrapLabels = {
       'wA': 'Machine Cleaning %',
       'wB': 'Tools Count %',

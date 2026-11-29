@@ -23,6 +23,10 @@ DateTime parseDateKey(Object? v) {
 
 Timestamp? toTimestamp(DateTime? d) => d == null ? null : Timestamp.fromDate(d);
 
+/// Firestore-safe deterministic id slug for composite keys
+/// (e.g. `Frame Machine 1` -> `Frame_Machine_1`).
+String slug(String s) => s.trim().replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+
 DateTime? fromTimestamp(Object? v) {
   if (v is Timestamp) return v.toDate();
   if (v is DateTime) return v;

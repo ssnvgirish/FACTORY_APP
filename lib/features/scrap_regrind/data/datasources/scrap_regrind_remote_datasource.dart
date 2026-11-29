@@ -39,8 +39,10 @@ abstract class ScrapRegrindRemoteDataSource {
 
   // Production Details Report
   Future<void> submitProductionDetailsReport(
-    ScrapProductionDetailsReport report,
-  );
+    ScrapProductionDetailsReport report, {
+    ScrapProductionWeightReport? weightReport,
+    ScrapReportWritingEfficiency? writingEfficiency,
+  });
   Future<List<ScrapProductionDetailsReport>> getProductionDetailsReports({
     String? machineNumber,
     DateTime? startDate,
@@ -313,6 +315,49 @@ class ScrapRegrindRemoteDataSourceImpl implements ScrapRegrindRemoteDataSource {
   // PRODUCTION DETAILS REPORT
   // ═══════════════════════════════════════
 
+  /// Deterministic id keyed by machine + date + shift, so a submit (or a
+  /// retried submit) for the same shift overwrites the same document instead
+  /// of creating a duplicate.
+  String _shiftKey(String machine, DateTime date, String shift) =>
+      '${slug(machine)}_${dateKey(date)}_${slug(shift)}';
+
+  DocumentReference<Map<String, dynamic>> _detailsRef(
+    ScrapProductionDetailsReport r,
+  ) => _db
+      .collection(Col.scrapProductionDetails)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _weightRef(
+    ScrapProductionWeightReport r,
+  ) => _db
+      .collection(Col.scrapProductionWeight)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _weightRefFromRow(DocRow r) => _db
+      .collection(Col.scrapProductionWeight)
+      .doc(_shiftKey(r.str('machineNumber'), r.date('date'), r.str('shift')));
+
+  DocumentReference<Map<String, dynamic>> _efficiencyRef(
+    ScrapReportWritingEfficiency r,
+  ) => _db
+      .collection(Col.scrapWritingEfficiency)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _efficiencyRefFromRow(DocRow r) => _db
+      .collection(Col.scrapWritingEfficiency)
+      .doc(_shiftKey(r.str('machineNumber'), r.date('date'), r.str('shift')));
+
+  Map<String, dynamic> _detailsMap(ScrapProductionDetailsReport report) =>
+      _reports.stamp({
+        'date': dateKey(report.date),
+        'machineNumber': report.machineNumber,
+        'shift': report.shift,
+        'totalProductionWeight': report.totalProductionWeight,
+        'createdBy': report.createdBy,
+        'submittedAt': toTimestamp(report.submittedAt),
+        'lineItems': report.lineItems.map(_lineItemToMap).toList(),
+      });
+
   Map<String, dynamic> _lineItemToMap(ScrapProductionLineItem i) => {
     'product': i.product,
     'weightPerBag': i.weightPerBag,
@@ -342,16 +387,27 @@ class ScrapRegrindRemoteDataSourceImpl implements ScrapRegrindRemoteDataSource {
 
   @override
   Future<void> submitProductionDetailsReport(
-    ScrapProductionDetailsReport report,
-  ) async {
-    await _reports.add(Col.scrapProductionDetails, {
-      'date': dateKey(report.date),
-      'machineNumber': report.machineNumber,
-      'shift': report.shift,
-      'totalProductionWeight': report.totalProductionWeight,
-      'createdBy': report.createdBy,
-      'submittedAt': toTimestamp(report.submittedAt),
-      'lineItems': report.lineItems.map(_lineItemToMap).toList(),
+    ScrapProductionDetailsReport report, {
+    ScrapProductionWeightReport? weightReport,
+    ScrapReportWritingEfficiency? writingEfficiency,
+  }) async {
+    final newRef = _detailsRef(report);
+    await _db.runTransaction((tx) async {
+      // Details, weight and writing-efficiency share one deterministic id, so
+      // a retried submit overwrites them instead of creating duplicates.
+      tx.set(newRef, _detailsMap(report));
+      if (weightReport != null) {
+        tx.set(
+          _weightRef(weightReport),
+          _weightMap(weightReport, submittedAt: report.submittedAt),
+        );
+      }
+      if (writingEfficiency != null) {
+        tx.set(
+          _efficiencyRef(writingEfficiency),
+          _efficiencyMap(writingEfficiency),
+        );
+      }
     });
   }
 
@@ -385,28 +441,43 @@ class ScrapRegrindRemoteDataSourceImpl implements ScrapRegrindRemoteDataSource {
   }
 
   @override
-  Future<void> deleteProductionDetailsReport(String id) =>
-      _reports.delete(Col.scrapProductionDetails, id);
+  Future<void> deleteProductionDetailsReport(String id) async {
+    await _db.runTransaction((tx) async {
+      final ref = _db.collection(Col.scrapProductionDetails).doc(id);
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final row = DocRow.fromSnapshot(snap);
+      tx.delete(ref);
+      tx.delete(_weightRefFromRow(row));
+      tx.delete(_efficiencyRefFromRow(row));
+    });
+  }
 
   // ═══════════════════════════════════════
   // PRODUCTION WEIGHT REPORT
   // ═══════════════════════════════════════
 
+  Map<String, dynamic> _weightMap(
+    ScrapProductionWeightReport report, {
+    DateTime? submittedAt,
+  }) => _reports.stamp({
+    'date': dateKey(report.date),
+    'machineNumber': report.machineNumber,
+    'shift': report.shift,
+    'totalProductionWeight': report.totalProductionWeight,
+    'maintenanceWeight': report.maintenanceWeight,
+    'totalWeight': report.totalWeight,
+    'targetWeight': report.targetWeight,
+    'efficiencyPercentage': report.efficiencyPercentage,
+    'createdBy': report.createdBy,
+    'submittedAt': toTimestamp(submittedAt),
+  });
+
   @override
   Future<void> submitProductionWeightReport(
     ScrapProductionWeightReport report,
   ) async {
-    await _reports.add(Col.scrapProductionWeight, {
-      'date': dateKey(report.date),
-      'machineNumber': report.machineNumber,
-      'shift': report.shift,
-      'totalProductionWeight': report.totalProductionWeight,
-      'maintenanceWeight': report.maintenanceWeight,
-      'totalWeight': report.totalWeight,
-      'targetWeight': report.targetWeight,
-      'efficiencyPercentage': report.efficiencyPercentage,
-      'createdBy': report.createdBy,
-    });
+    await _reports.add(Col.scrapProductionWeight, _weightMap(report));
   }
 
   @override
@@ -483,19 +554,22 @@ class ScrapRegrindRemoteDataSourceImpl implements ScrapRegrindRemoteDataSource {
   Future<void> deleteWritingEfficiency(String id) =>
       _reports.delete(Col.scrapWritingEfficiency, id);
 
+  Map<String, dynamic> _efficiencyMap(ScrapReportWritingEfficiency record) =>
+      _reports.stamp({
+        'date': dateKey(record.date),
+        'machineNumber': record.machineNumber,
+        'shift': record.shift,
+        'shiftEndTime': toTimestamp(record.shiftEndTime),
+        'score': record.score,
+        'operatorId': record.operatorId,
+        'submittedAt': toTimestamp(record.submittedAt ?? DateTime.now()),
+      });
+
   @override
   Future<void> submitWritingEfficiency(
     ScrapReportWritingEfficiency record,
   ) async {
-    await _reports.add(Col.scrapWritingEfficiency, {
-      'date': dateKey(record.date),
-      'machineNumber': record.machineNumber,
-      'shift': record.shift,
-      'shiftEndTime': toTimestamp(record.shiftEndTime),
-      'score': record.score,
-      'operatorId': record.operatorId,
-      'submittedAt': toTimestamp(record.submittedAt ?? DateTime.now()),
-    });
+    await _reports.add(Col.scrapWritingEfficiency, _efficiencyMap(record));
   }
 
   // ═══════════════════════════════════════
@@ -591,33 +665,35 @@ class ScrapRegrindRemoteDataSourceImpl implements ScrapRegrindRemoteDataSource {
   ) async {
     final user = await _userByUid(operatorId);
     final assigned = user?.strings('assignedMachines') ?? const <String>[];
-    final machineNumber = assigned.isNotEmpty ? assigned.first : operatorId;
-
     final startDate = DateTime(year, month, 1);
     final endDate = DateTime(year, month + 1, 0, 23, 59, 59);
 
-    Future<List<DocRow>> inRange(String collection) => _list(
-      collection,
-      machineNumber: machineNumber,
-      startDate: startDate,
-      endDate: endDate,
-    );
+    // Cleaning/tools/weight/quality reports carry only a machine number, so
+    // they are attributed to the operator via their assigned machines.
+    bool onAssigned(DocRow r) =>
+        assigned.isNotEmpty && assigned.contains(r.str('machineNumber'));
+
+    Future<List<DocRow>> inRange(String collection) =>
+        _list(collection, startDate: startDate, endDate: endDate);
 
     final aScores = (await inRange(
       Col.scrapCleaning,
-    )).map((r) => r.real('percentage')).toList();
+    )).where(onAssigned).map((r) => r.real('percentage')).toList();
     final bScores = (await inRange(
       Col.scrapToolsCount,
-    )).map((r) => r.real('percentageAvailable')).toList();
+    )).where(onAssigned).map((r) => r.real('percentageAvailable')).toList();
     final eScores = (await inRange(
       Col.scrapProductionWeight,
-    )).map((r) => r.real('efficiencyPercentage')).toList();
-    final fScores = (await inRange(
-      Col.scrapWritingEfficiency,
-    )).map((r) => r.integer('score').toDouble()).toList();
-    final gScores = (await inRange(
-      Col.scrapQuality,
-    )).map((r) => r.integer('qualityRating').toDouble()).toList();
+    )).where(onAssigned).map((r) => r.real('efficiencyPercentage')).toList();
+    // Writing efficiency is attributed directly via operatorId.
+    final fScores = (await inRange(Col.scrapWritingEfficiency))
+        .where((r) => r.str('operatorId') == operatorId)
+        .map((r) => r.integer('score').toDouble())
+        .toList();
+    final gScores = (await inRange(Col.scrapQuality))
+        .where(onAssigned)
+        .map((r) => r.integer('qualityRating').toDouble())
+        .toList();
 
     double average(List<double> values) =>
         values.isEmpty ? 0.0 : values.reduce((x, y) => x + y) / values.length;
@@ -647,25 +723,33 @@ class ScrapRegrindRemoteDataSourceImpl implements ScrapRegrindRemoteDataSource {
 
   @override
   Future<void> saveSalaryCalculation(ScrapSalaryCalculation calculation) async {
-    await _reports.add(Col.scrapSalaryCalculations, {
-      'operatorId': calculation.operatorId,
-      'operatorName': calculation.operatorName,
-      'year': calculation.year,
-      'month': calculation.month,
-      'a': calculation.a,
-      'b': calculation.b,
-      'e': calculation.e,
-      'f': calculation.f,
-      'g': calculation.g,
-      'wA': calculation.wA,
-      'wB': calculation.wB,
-      'wE': calculation.wE,
-      'wF': calculation.wF,
-      'wG': calculation.wG,
-      'multiplier': calculation.multiplier,
-      'fixedSalary': calculation.fixedSalary,
-      'calculatedSalary': calculation.calculatedSalary,
-    });
+    // Deterministic id: one saved calculation per operator per month.
+    final id =
+        '${calculation.operatorId}_${calculation.year}-${calculation.month.toString().padLeft(2, '0')}';
+    await _db
+        .collection(Col.scrapSalaryCalculations)
+        .doc(id)
+        .set(
+          _reports.stamp({
+            'operatorId': calculation.operatorId,
+            'operatorName': calculation.operatorName,
+            'year': calculation.year,
+            'month': calculation.month,
+            'a': calculation.a,
+            'b': calculation.b,
+            'e': calculation.e,
+            'f': calculation.f,
+            'g': calculation.g,
+            'wA': calculation.wA,
+            'wB': calculation.wB,
+            'wE': calculation.wE,
+            'wF': calculation.wF,
+            'wG': calculation.wG,
+            'multiplier': calculation.multiplier,
+            'fixedSalary': calculation.fixedSalary,
+            'calculatedSalary': calculation.calculatedSalary,
+          }),
+        );
   }
 
   @override

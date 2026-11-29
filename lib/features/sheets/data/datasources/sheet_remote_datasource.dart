@@ -29,8 +29,11 @@ abstract class SheetRemoteDataSource {
   Future<List<MachineHealthReport>> getPendingApprovals();
   Future<void> deleteMachineHealthReport(String id);
   Future<void> submitProductionDetailsReport(
-    SheetProductionDetailsReport report,
-  );
+    SheetProductionDetailsReport report, {
+    SheetProductionRunningFeetReport? runningFeetReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  });
   Future<List<SheetProductionDetailsReport>> getProductionDetailsReports({
     String? machineNumber,
     DateTime? startDate,
@@ -367,15 +370,42 @@ class SheetRemoteDataSourceImpl implements SheetRemoteDataSource {
 
   // ── Production details (maintains stock) ──
 
-  @override
-  Future<void> submitProductionDetailsReport(
-    SheetProductionDetailsReport report,
-  ) async {
-    final items = report.lineItems.map(_productionItemToMap).toList();
-    final ref = _db.collection(Col.sheetProductionDetails).doc();
-    final batch = _db.batch();
-    batch.set(
-      ref,
+  /// Deterministic id keyed by machine + date + shift, so a submit (or a
+  /// retried submit) for the same shift overwrites the same document instead
+  /// of creating a duplicate that double-counts stock.
+  String _shiftKey(String machine, DateTime date, String shift) =>
+      '${slug(machine)}_${dateKey(date)}_${slug(shift)}';
+
+  DocumentReference<Map<String, dynamic>> _detailsRef(
+    SheetProductionDetailsReport r,
+  ) => _db
+      .collection(Col.sheetProductionDetails)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _runningFeetRef(
+    SheetProductionRunningFeetReport r,
+  ) => _db
+      .collection(Col.sheetRunningFeet)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _runningFeetRefFromRow(DocRow r) =>
+      _db
+          .collection(Col.sheetRunningFeet)
+          .doc(
+            _shiftKey(r.str('machineNumber'), r.date('date'), r.str('shift')),
+          );
+
+  DocumentReference<Map<String, dynamic>> _efficiencyRef(
+    ReportWritingEfficiencyRecord r,
+  ) => _db
+      .collection(Col.sheetWritingEfficiency)
+      .doc(_shiftKey(r.machineNumber, r.date, r.shift));
+
+  DocumentReference<Map<String, dynamic>> _efficiencyRefFromRow(DocRow r) => _db
+      .collection(Col.sheetWritingEfficiency)
+      .doc(_shiftKey(r.str('machineNumber'), r.date('date'), r.str('shift')));
+
+  Map<String, dynamic> _detailsMap(SheetProductionDetailsReport report) =>
       _reports.stamp({
         'date': dateKey(report.date),
         'machineNumber': report.machineNumber,
@@ -385,17 +415,107 @@ class SheetRemoteDataSourceImpl implements SheetRemoteDataSource {
         'totalRunningFeet': report.totalRunningFeet,
         'createdBy': report.createdBy,
         'submittedAt': toTimestamp(report.submittedAt),
-        'lineItems': items,
-      }),
-    );
-    StockLedger.apply(
-      batch,
-      _db,
-      kind: StockKind.sheet,
-      lines: _productionStock(items),
-      producedAmount: report.totalRunningFeet,
-    );
-    await batch.commit();
+        'lineItems': report.lineItems.map(_productionItemToMap).toList(),
+      });
+
+  /// Merges positive and negative stock contributions into a single *signed*
+  /// delta list for the transaction's read-modify-write.
+  List<StockLine> _signedDelta({
+    required List<List<StockLine>> positives,
+    required List<List<StockLine>> negatives,
+  }) {
+    final byKey = <String, StockLine>{};
+    void addAll(List<StockLine> lines, int sign) {
+      for (final l in lines) {
+        final key = '${l.variant}\u0000${l.density}\u0000${l.color}';
+        final existing = byKey[key];
+        byKey[key] = StockLine(
+          variant: l.variant,
+          density: l.density,
+          color: l.color,
+          produced: (existing?.produced ?? 0) + sign * l.produced,
+          packed: (existing?.packed ?? 0) + sign * l.packed,
+          rejected: (existing?.rejected ?? 0) + sign * l.rejected,
+          packedAmount: (existing?.packedAmount ?? 0) + sign * l.packedAmount,
+          rejectedAmount:
+              (existing?.rejectedAmount ?? 0) + sign * l.rejectedAmount,
+        );
+      }
+    }
+
+    for (final p in positives) {
+      addAll(p, 1);
+    }
+    for (final n in negatives) {
+      addAll(n, -1);
+    }
+    return byKey.values.toList();
+  }
+
+  @override
+  Future<void> submitProductionDetailsReport(
+    SheetProductionDetailsReport report, {
+    SheetProductionRunningFeetReport? runningFeetReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  }) async {
+    final newRef = _detailsRef(report);
+    await _db.runTransaction((tx) async {
+      // ── reads ──
+      DocumentSnapshot<Map<String, dynamic>>? oldSnap;
+      if (replaceId != null && replaceId != newRef.id) {
+        oldSnap = await tx.get(
+          _db.collection(Col.sheetProductionDetails).doc(replaceId),
+        );
+      }
+      final newSnap = await tx.get(newRef);
+
+      // Net stock delta = new lines − (doc being edited) − (doc at target id).
+      final newLines = _productionStock(
+        report.lineItems.map(_productionItemToMap).toList(),
+      );
+      final negatives = <List<StockLine>>[];
+      var negativeProduced = 0.0;
+      if (oldSnap != null && oldSnap.exists) {
+        final r = DocRow.fromSnapshot(oldSnap);
+        negatives.add(_productionStock(_rawChildren(r, 'lineItems')));
+        negativeProduced += r.real('totalRunningFeet');
+      }
+      if (newSnap.exists) {
+        final r = DocRow.fromSnapshot(newSnap);
+        negatives.add(_productionStock(_rawChildren(r, 'lineItems')));
+        negativeProduced += r.real('totalRunningFeet');
+      }
+
+      await StockLedger.applyTx(
+        tx,
+        _db,
+        kind: StockKind.sheet,
+        lines: _signedDelta(positives: [newLines], negatives: negatives),
+        producedAmount: report.totalRunningFeet - negativeProduced,
+      );
+
+      // ── writes ──
+      tx.set(newRef, _detailsMap(report));
+      if (runningFeetReport != null) {
+        tx.set(
+          _runningFeetRef(runningFeetReport),
+          _runningFeetMap(runningFeetReport, submittedAt: report.submittedAt),
+        );
+      }
+      if (writingEfficiency != null) {
+        tx.set(
+          _efficiencyRef(writingEfficiency),
+          _efficiencyMap(writingEfficiency),
+        );
+      }
+      if (oldSnap != null && oldSnap.exists) {
+        final oldRow = DocRow.fromSnapshot(oldSnap);
+        tx.delete(oldSnap.reference);
+        tx.delete(_runningFeetRefFromRow(oldRow));
+        tx.delete(_efficiencyRefFromRow(oldRow));
+      }
+    });
   }
 
   SheetProductionDetailsReport _productionReport(DocRow r) =>
@@ -444,40 +564,50 @@ class SheetRemoteDataSourceImpl implements SheetRemoteDataSource {
 
   @override
   Future<void> deleteProductionDetailsReport(String id) async {
-    final ref = _db.collection(Col.sheetProductionDetails).doc(id);
-    final snap = await ref.get();
-    if (!snap.exists) return;
-    final row = DocRow.fromSnapshot(snap);
-    final batch = _db.batch();
-    batch.delete(ref);
-    StockLedger.apply(
-      batch,
-      _db,
-      kind: StockKind.sheet,
-      lines: _productionStock(_rawChildren(row, 'lineItems')),
-      producedAmount: row.real('totalRunningFeet'),
-      sign: -1,
-    );
-    await batch.commit();
+    await _db.runTransaction((tx) async {
+      final ref = _db.collection(Col.sheetProductionDetails).doc(id);
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final row = DocRow.fromSnapshot(snap);
+      await StockLedger.applyTx(
+        tx,
+        _db,
+        kind: StockKind.sheet,
+        lines: _signedDelta(
+          positives: const [],
+          negatives: [_productionStock(_rawChildren(row, 'lineItems'))],
+        ),
+        producedAmount: -row.real('totalRunningFeet'),
+      );
+      tx.delete(ref);
+      tx.delete(_runningFeetRefFromRow(row));
+      tx.delete(_efficiencyRefFromRow(row));
+    });
   }
 
   // ── Running feet ──
+
+  Map<String, dynamic> _runningFeetMap(
+    SheetProductionRunningFeetReport report, {
+    DateTime? submittedAt,
+  }) => _reports.stamp({
+    'date': dateKey(report.date),
+    'machineNumber': report.machineNumber,
+    'shift': report.shift,
+    'productionRunningFeet': report.productionRunningFeet,
+    'maintenanceRunningFeet': report.maintenanceRunningFeet,
+    'totalProductionRunningFeet': report.totalProductionRunningFeet,
+    'targetRunningFeet': report.targetRunningFeet,
+    'efficiencyPercentage': report.efficiencyPercentage,
+    'createdBy': report.createdBy,
+    'submittedAt': toTimestamp(submittedAt),
+  });
 
   @override
   Future<void> submitProductionRunningFeetReport(
     SheetProductionRunningFeetReport report,
   ) async {
-    await _reports.add(Col.sheetRunningFeet, {
-      'date': dateKey(report.date),
-      'machineNumber': report.machineNumber,
-      'shift': report.shift,
-      'productionRunningFeet': report.productionRunningFeet,
-      'maintenanceRunningFeet': report.maintenanceRunningFeet,
-      'totalProductionRunningFeet': report.totalProductionRunningFeet,
-      'targetRunningFeet': report.targetRunningFeet,
-      'efficiencyPercentage': report.efficiencyPercentage,
-      'createdBy': report.createdBy,
-    });
+    await _reports.add(Col.sheetRunningFeet, _runningFeetMap(report));
   }
 
   @override
@@ -628,19 +758,22 @@ class SheetRemoteDataSourceImpl implements SheetRemoteDataSource {
   Future<void> deleteWritingEfficiency(String id) =>
       _reports.delete(Col.sheetWritingEfficiency, id);
 
+  Map<String, dynamic> _efficiencyMap(ReportWritingEfficiencyRecord record) =>
+      _reports.stamp({
+        'date': dateKey(record.date),
+        'machineNumber': record.machineNumber,
+        'shift': record.shift,
+        'shiftEndTime': toTimestamp(record.shiftEndTime),
+        'score': record.score,
+        'operatorId': record.operatorId,
+        'submittedAt': toTimestamp(record.submittedAt ?? DateTime.now()),
+      });
+
   @override
   Future<void> submitWritingEfficiency(
     ReportWritingEfficiencyRecord record,
   ) async {
-    await _reports.add(Col.sheetWritingEfficiency, {
-      'date': dateKey(record.date),
-      'machineNumber': record.machineNumber,
-      'shift': record.shift,
-      'shiftEndTime': toTimestamp(record.shiftEndTime),
-      'score': record.score,
-      'operatorId': record.operatorId,
-      'submittedAt': toTimestamp(record.submittedAt ?? DateTime.now()),
-    });
+    await _reports.add(Col.sheetWritingEfficiency, _efficiencyMap(record));
   }
 
   // ── Customer rejection ──

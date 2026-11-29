@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../bloc/auth_bloc.dart';
 
@@ -22,6 +24,24 @@ class _LoginPageState extends State<LoginPage> {
     _phoneController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openPrivacyPolicy() async {
+    final uri = Uri.parse(AppConstants.privacyPolicyUrl);
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        _showPrivacyLink();
+      }
+    } catch (_) {
+      if (mounted) _showPrivacyLink();
+    }
+  }
+
+  void _showPrivacyLink() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text(AppConstants.privacyPolicyUrl)),
+    );
   }
 
   void _submit() {
@@ -173,6 +193,11 @@ class _LoginPageState extends State<LoginPage> {
                               : const Text('Sign In'),
                         );
                       },
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: _openPrivacyPolicy,
+                      child: const Text('Privacy Policy'),
                     ),
                   ],
                 ),

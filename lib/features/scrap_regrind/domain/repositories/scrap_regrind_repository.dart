@@ -35,8 +35,10 @@ abstract class ScrapRegrindRepository {
 
   // Production Details Report
   Future<void> submitProductionDetailsReport(
-    ScrapProductionDetailsReport report,
-  );
+    ScrapProductionDetailsReport report, {
+    ScrapProductionWeightReport? weightReport,
+    ScrapReportWritingEfficiency? writingEfficiency,
+  });
   Future<List<ScrapProductionDetailsReport>> getProductionDetailsReports({
     String? machineNumber,
     DateTime? startDate,

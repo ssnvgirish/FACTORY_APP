@@ -424,7 +424,7 @@ class FrameWritingEfficiencyLoaded extends FrameReportsState {
 
 class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
   final FrameRepository frameRepository;
-  final Map<String, double> frameTargets;
+  final Map<String, double> Function() frameTargets;
 
   FrameReportsBloc({required this.frameRepository, required this.frameTargets})
     : super(FrameReportsInitial()) {
@@ -815,14 +815,18 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
         );
         return;
       }
-      if (event.replaceId != null) {
-        await frameRepository.deleteProductionDetailsReport(event.replaceId!);
-      }
-      await frameRepository.submitProductionDetailsReport(event.report);
 
-      // Auto-generate production weight report from the submitted details
-      await _generateWeightReport(event.report);
-      await _generateWritingEfficiency(event.report);
+      // Derived reports are computed here (pure) and persisted atomically with
+      // the source report in a single transaction.
+      final weightReport = _deriveWeightReport(event.report);
+      final efficiency = _deriveWritingEfficiency(event.report);
+
+      await frameRepository.submitProductionDetailsReport(
+        event.report,
+        weightReport: weightReport,
+        writingEfficiency: efficiency,
+        replaceId: event.replaceId,
+      );
 
       emit(FrameReportsSubmitted('Production Details Report submitted'));
     } catch (e) {
@@ -852,17 +856,18 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
     }
   }
 
-  /// Computes and persists a [FrameProductionWeightReport] derived from the
-  /// production details that were just submitted.
-  Future<void> _generateWeightReport(
+  /// Computes a [FrameProductionWeightReport] derived from the submitted
+  /// production details. Pure — the caller persists it atomically with the
+  /// source report.
+  FrameProductionWeightReport? _deriveWeightReport(
     FrameProductionDetailsReport report,
-  ) async {
+  ) {
     final productionWeight = report.totalWeight;
-    if (productionWeight == 0) return;
+    if (productionWeight == 0) return null;
 
-    // Build time-segments from line items grouped by section and density.
-    // Each section+density combination's share of the 12-hour shift is
-    // proportional to its weight contribution.
+    // TODO(P0-7): build segments from lineItems[i].timeOfChange instead of
+    // splitting the shift proportionally to weight, and credit maintenance
+    // weight from the health report for the same machine/date/shift.
     const shiftHours = 12.0;
     final sectionDensityWeights = <String, double>{}; // key = "section|density"
     for (final li in report.lineItems) {
@@ -875,7 +880,7 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
       0,
       (s, li) => s + li.totalWeight,
     );
-    if (lineItemsTotal == 0) return;
+    if (lineItemsTotal == 0) return null;
 
     final segments = sectionDensityWeights.entries.map((e) {
       final parts = e.key.split('|');
@@ -888,9 +893,9 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
 
     final targetWeight = Calculations.calculateTargetWeight(
       segments: segments,
-      targetPerHour: frameTargets,
+      targetPerHour: frameTargets(),
     );
-    if (targetWeight == 0) return;
+    if (targetWeight == 0) return null;
 
     // Frame health reports track ratings only, not maintenance duration,
     // so maintenance weight credit is zero.
@@ -901,36 +906,32 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
       targetWeight,
     );
 
-    await frameRepository.submitProductionWeightReport(
-      FrameProductionWeightReport(
-        date: report.date,
-        machineNumber: report.machineNumber,
-        shift: report.shift,
-        productionWeight: productionWeight,
-        maintenanceWeight: maintenanceWeight,
-        totalProductionWeight: totalProductionWeight,
-        targetWeight: targetWeight,
-        efficiencyPercentage: efficiency,
-        createdBy: report.createdBy,
-      ),
+    return FrameProductionWeightReport(
+      date: report.date,
+      machineNumber: report.machineNumber,
+      shift: report.shift,
+      productionWeight: productionWeight,
+      maintenanceWeight: maintenanceWeight,
+      totalProductionWeight: totalProductionWeight,
+      targetWeight: targetWeight,
+      efficiencyPercentage: efficiency,
+      createdBy: report.createdBy,
     );
   }
 
-  Future<void> _generateWritingEfficiency(
+  ReportWritingEfficiencyRecord _deriveWritingEfficiency(
     FrameProductionDetailsReport report,
-  ) async {
+  ) {
     final submittedAt = report.submittedAt ?? DateTime.now();
     final shiftEnd = Calculations.shiftEndTime(report.date, report.shift);
-    await frameRepository.submitWritingEfficiency(
-      ReportWritingEfficiencyRecord(
-        date: report.date,
-        machineNumber: report.machineNumber,
-        shift: report.shift,
-        submittedAt: submittedAt,
-        shiftEndTime: shiftEnd,
-        score: Calculations.reportWritingScore(submittedAt, shiftEnd),
-        operatorId: report.createdBy,
-      ),
+    return ReportWritingEfficiencyRecord(
+      date: report.date,
+      machineNumber: report.machineNumber,
+      shift: report.shift,
+      submittedAt: submittedAt,
+      shiftEndTime: shiftEnd,
+      score: Calculations.reportWritingScore(submittedAt, shiftEnd),
+      operatorId: report.createdBy,
     );
   }
 

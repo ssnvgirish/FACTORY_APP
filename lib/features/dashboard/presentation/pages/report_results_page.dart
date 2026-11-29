@@ -162,11 +162,13 @@ class _ReportResultsPageState extends State<ReportResultsPage> {
         widget.request.target.assignedMachines.isEmpty ||
         widget.request.target.assignedMachines.any(_isSheetMachine);
 
+    final assigned = widget.request.target.assignedMachines;
     final frameMetrics = includeFrame
         ? await sl<FrameRepository>().getMonthlyAggregates(
             widget.request.target.id,
             monthAnchor.year,
             monthAnchor.month,
+            assignedMachines: assigned,
           )
         : <String, double>{};
 
@@ -175,6 +177,7 @@ class _ReportResultsPageState extends State<ReportResultsPage> {
             widget.request.target.id,
             monthAnchor.year,
             monthAnchor.month,
+            assignedMachines: assigned,
           )
         : <String, double>{};
 

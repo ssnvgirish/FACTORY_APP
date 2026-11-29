@@ -57,7 +57,7 @@ void main() {
     ).thenAnswer((_) async => records);
     final bloc = SheetReportsBloc(
       sheetRepository: sheetRepository,
-      sheetTargets: const {},
+      sheetTargets: () => const {},
     );
     addTearDown(bloc.close);
 

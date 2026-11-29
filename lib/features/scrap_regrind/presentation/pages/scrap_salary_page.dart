@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import '../../../../core/di/injection.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/common_widgets.dart';
+import '../../../admin/domain/entities/admin_entities.dart';
+import '../../../admin/domain/repositories/admin_repository.dart';
 import '../../domain/entities/scrap_regrind_entities.dart';
 import '../bloc/scrap_regrind_bloc.dart';
 
@@ -20,17 +23,45 @@ class _ScrapSalaryPageState extends State<ScrapSalaryPage> {
   int _selectedYear = DateTime.now().year;
   int _selectedMonth = DateTime.now().month;
 
+  List<ManagedUser> _operators = const [];
+  String? _operatorId;
+  bool _loadingOperators = true;
+
   @override
   void initState() {
     super.initState();
-    if (widget.operatorId != null) _load();
+    _operatorId = widget.operatorId;
+    _loadOperators();
+  }
+
+  Future<void> _loadOperators() async {
+    try {
+      final users = await sl<AdminRepository>().getAllUsers();
+      final operators =
+          users
+              .where((u) => u.isActive && u.roles.contains('machine_operator'))
+              .toList()
+            ..sort((a, b) => a.name.compareTo(b.name));
+      if (!mounted) return;
+      setState(() {
+        _operators = operators;
+        _loadingOperators = false;
+        // Auto-select when there is exactly one operator.
+        _operatorId ??= operators.length == 1 ? operators.single.uid : null;
+      });
+      if (_operatorId != null) _load();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingOperators = false);
+    }
   }
 
   void _load() {
-    if (widget.operatorId == null) return;
+    final id = _operatorId;
+    if (id == null) return;
     context.read<ScrapRegrindBloc>().add(
       LoadScrapSalaryCalculation(
-        operatorId: widget.operatorId!,
+        operatorId: id,
         year: _selectedYear,
         month: _selectedMonth,
       ),
@@ -49,24 +80,58 @@ class _ScrapSalaryPageState extends State<ScrapSalaryPage> {
           ),
         ],
       ),
-      body: BlocBuilder<ScrapRegrindBloc, ScrapRegrindState>(
-        builder: (context, state) {
-          if (state is ScrapRegrindLoading) return const LoadingWidget();
-          if (state is ScrapRegrindError) {
-            return EmptyStateWidget(
-              message: state.message,
-              icon: Icons.error_outline,
-              actionLabel: 'Retry',
-              onAction: _load,
-            );
-          }
-          if (state is ScrapSalaryCalculationLoaded) {
-            return _buildCalculation(state.calculation);
-          }
-          return const EmptyStateWidget(
-            message: 'Select an operator to view salary calculation',
-          );
-        },
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: DropdownButtonFormField<String>(
+              initialValue: _operatorId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Operator',
+                isDense: true,
+              ),
+              items: _operators
+                  .map(
+                    (u) => DropdownMenuItem(
+                      value: u.uid,
+                      child: Text('${u.name} (${u.phone})'),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _loadingOperators
+                  ? null
+                  : (value) {
+                      setState(() => _operatorId = value);
+                      if (value != null) _load();
+                    },
+            ),
+          ),
+          Expanded(
+            child: BlocBuilder<ScrapRegrindBloc, ScrapRegrindState>(
+              builder: (context, state) {
+                if (_operatorId == null) {
+                  return const EmptyStateWidget(
+                    message: 'Select an operator to view salary calculation',
+                  );
+                }
+                if (state is ScrapRegrindLoading) return const LoadingWidget();
+                if (state is ScrapRegrindError) {
+                  return EmptyStateWidget(
+                    message: state.message,
+                    icon: Icons.error_outline,
+                    actionLabel: 'Retry',
+                    onAction: _load,
+                  );
+                }
+                if (state is ScrapSalaryCalculationLoaded) {
+                  return _buildCalculation(state.calculation);
+                }
+                return const LoadingWidget();
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

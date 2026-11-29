@@ -56,10 +56,15 @@ class StockLedger {
   static String variantDocId(String kind, StockLine l) =>
       '${kind}__${_slug(l.variant)}__${_slug(l.density)}__${_slug(l.color)}';
 
-  /// [sign] is `1` when a report is submitted and `-1` when it is deleted.
-  /// [producedAmount] is the report-level produced total (weight or feet).
-  static void apply(
-    WriteBatch batch,
+  /// Shared setter signature so the ledger can be applied through either a
+  /// [WriteBatch] or a [Transaction].
+  static void _apply(
+    void Function(
+      DocumentReference<Map<String, dynamic>> ref,
+      Map<String, dynamic> data,
+      SetOptions options,
+    )
+    set,
     FirebaseFirestore db, {
     required String kind,
     required List<StockLine> lines,
@@ -71,21 +76,85 @@ class StockLedger {
     for (final l in lines) {
       packedAmount += l.packedAmount;
       rejectedAmount += l.rejectedAmount;
-      batch.set(db.collection(Col.stockVariants).doc(variantDocId(kind, l)), {
-        'kind': kind,
-        'variant': l.variant,
-        'density': l.density,
-        'color': l.color,
-        'produced': FieldValue.increment(sign * l.produced),
-        'packed': FieldValue.increment(sign * l.packed),
-        'rejected': FieldValue.increment(sign * l.rejected),
-      }, SetOptions(merge: true));
+      set(
+        db.collection(Col.stockVariants).doc(variantDocId(kind, l)),
+        {
+          'kind': kind,
+          'variant': l.variant,
+          'density': l.density,
+          'color': l.color,
+          'produced': FieldValue.increment(sign * l.produced),
+          'packed': FieldValue.increment(sign * l.packed),
+          'rejected': FieldValue.increment(sign * l.rejected),
+        },
+        SetOptions(merge: true),
+      );
     }
-    batch.set(db.collection(Col.stockTotals).doc(kind), {
+    set(db.collection(Col.stockTotals).doc(kind), {
       'totalProduced': FieldValue.increment(sign * producedAmount),
       'totalPacked': FieldValue.increment(sign * packedAmount),
       'totalRejected': FieldValue.increment(sign * rejectedAmount),
     }, SetOptions(merge: true));
+  }
+
+  /// [sign] is `1` when a report is submitted and `-1` when it is deleted.
+  /// [producedAmount] is the report-level produced total (weight or feet).
+  static void apply(
+    WriteBatch batch,
+    FirebaseFirestore db, {
+    required String kind,
+    required List<StockLine> lines,
+    double producedAmount = 0,
+    int sign = 1,
+  }) => _apply(
+    (ref, data, options) => batch.set(ref, data, options),
+    db,
+    kind: kind,
+    lines: lines,
+    producedAmount: producedAmount,
+    sign: sign,
+  );
+
+  /// Transaction variant of [apply] using read-modify-write. [lines] must
+  /// already be *signed* deltas (negative values subtract) and [producedAmount]
+  /// is the signed report-level delta. Plain numbers are written instead of
+  /// `FieldValue.increment`, so it also works in test fakes that don't honour
+  /// `SetOptions.merge` inside transactions.
+  static Future<void> applyTx(
+    Transaction tx,
+    FirebaseFirestore db, {
+    required String kind,
+    required List<StockLine> lines,
+    double producedAmount = 0,
+  }) async {
+    final totalsRef = db.collection(Col.stockTotals).doc(kind);
+    final totalsSnap = await tx.get(totalsRef);
+    final totals = totalsSnap.data() ?? const <String, dynamic>{};
+
+    var packedAmount = 0.0;
+    var rejectedAmount = 0.0;
+    for (final l in lines) {
+      packedAmount += l.packedAmount;
+      rejectedAmount += l.rejectedAmount;
+      final ref = db.collection(Col.stockVariants).doc(variantDocId(kind, l));
+      final snap = await tx.get(ref);
+      final m = snap.data() ?? const <String, dynamic>{};
+      tx.set(ref, {
+        'kind': kind,
+        'variant': l.variant,
+        'density': l.density,
+        'color': l.color,
+        'produced': (m['produced'] as num? ?? 0) + l.produced,
+        'packed': (m['packed'] as num? ?? 0) + l.packed,
+        'rejected': (m['rejected'] as num? ?? 0) + l.rejected,
+      });
+    }
+
+    tx.set(totalsRef, {
+      'totalProduced': (totals['totalProduced'] as num? ?? 0) + producedAmount,
+      'totalPacked': (totals['totalPacked'] as num? ?? 0) + packedAmount,
+      'totalRejected': (totals['totalRejected'] as num? ?? 0) + rejectedAmount,
+    });
   }
 
   static Future<StockData> read(FirebaseFirestore db, String kind) async {

@@ -127,7 +127,7 @@ Future<void> _pumpPage(
 ) async {
   final bloc = FrameReportsBloc(
     frameRepository: frameRepository,
-    frameTargets: const {},
+    frameTargets: () => const {},
   );
   addTearDown(bloc.close);
 

@@ -50,7 +50,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeFrameProductionReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -74,7 +74,7 @@ void main() {
         ).thenThrow(Exception('Network error'));
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -90,17 +90,16 @@ void main() {
           () => mockRepo.getProductionDetailsReport(any(), any(), any()),
         ).thenAnswer((_) async => null);
         when(
-          () => mockRepo.submitProductionDetailsReport(any()),
-        ).thenAnswer((_) async {});
-        when(
-          () => mockRepo.submitProductionWeightReport(any()),
-        ).thenAnswer((_) async {});
-        when(
-          () => mockRepo.submitWritingEfficiency(any()),
+          () => mockRepo.submitProductionDetailsReport(
+            any(),
+            weightReport: any(named: 'weightReport'),
+            writingEfficiency: any(named: 'writingEfficiency'),
+            replaceId: any(named: 'replaceId'),
+          ),
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -113,7 +112,14 @@ void main() {
         isA<FrameReportsSubmitted>(),
       ],
       verify: (_) {
-        verify(() => mockRepo.submitProductionWeightReport(any())).called(1);
+        verify(
+          () => mockRepo.submitProductionDetailsReport(
+            any(),
+            weightReport: any(named: 'weightReport'),
+            writingEfficiency: any(named: 'writingEfficiency'),
+            replaceId: any(named: 'replaceId'),
+          ),
+        ).called(1);
       },
     );
 
@@ -124,11 +130,16 @@ void main() {
           () => mockRepo.getProductionDetailsReport(any(), any(), any()),
         ).thenAnswer((_) async => null);
         when(
-          () => mockRepo.submitProductionDetailsReport(any()),
+          () => mockRepo.submitProductionDetailsReport(
+            any(),
+            weightReport: any(named: 'weightReport'),
+            writingEfficiency: any(named: 'writingEfficiency'),
+            replaceId: any(named: 'replaceId'),
+          ),
         ).thenThrow(Exception('Submit failed'));
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -147,7 +158,7 @@ void main() {
         ).thenAnswer((_) async => TestFactories.fakeFrameProductionReport());
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -171,7 +182,7 @@ void main() {
         ).thenAnswer((_) async => null);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -205,7 +216,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeMachineCleaningReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadMachineCleaningReports()),
@@ -230,7 +241,7 @@ void main() {
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -256,7 +267,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeToolsCountReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadToolsCountReports()),
@@ -280,7 +291,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeMachineHealthReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadMachineHealthReports()),
@@ -305,7 +316,7 @@ void main() {
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -325,7 +336,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeMachineHealthReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadPendingApprovals()),
@@ -346,7 +357,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeFrameWeightReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadProductionWeightReports()),
@@ -364,7 +375,7 @@ void main() {
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -390,7 +401,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeFramePackingReport()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadShiftPackingReports()),
@@ -415,7 +426,7 @@ void main() {
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(
@@ -441,7 +452,7 @@ void main() {
         ).thenAnswer((_) async => [TestFactories.fakeCustomerRejection()]);
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(LoadCustomerRejectionReports()),
@@ -466,7 +477,7 @@ void main() {
         ).thenAnswer((_) async {});
         return FrameReportsBloc(
           frameRepository: mockRepo,
-          frameTargets: _testTargets,
+          frameTargets: () => _testTargets,
         );
       },
       act: (bloc) => bloc.add(

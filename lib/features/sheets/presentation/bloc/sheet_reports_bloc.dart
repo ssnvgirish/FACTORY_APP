@@ -413,12 +413,10 @@ class SheetWritingEfficiencyLoaded extends SheetReportsState {
 
 class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
   final SheetRepository sheetRepository;
-  final Map<String, double> sheetTargets;
+  final Map<String, double> Function() sheetTargets;
 
-  SheetReportsBloc({
-    required this.sheetRepository,
-    required this.sheetTargets,
-  }) : super(SheetReportsInitial()) {
+  SheetReportsBloc({required this.sheetRepository, required this.sheetTargets})
+    : super(SheetReportsInitial()) {
     on<LoadSheetCleaningReports>((e, emit) async {
       final previous = state is SheetCleaningReportsLoaded
           ? state as SheetCleaningReportsLoaded
@@ -670,12 +668,18 @@ class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
           );
           return;
         }
-        if (e.replaceId != null) {
-          await sheetRepository.deleteProductionDetailsReport(e.replaceId!);
-        }
-        await sheetRepository.submitProductionDetailsReport(e.report);
-        await _generateRunningFeetReport(e.report);
-        await _generateWritingEfficiency(e.report);
+
+        // Derived reports are computed here (pure) and persisted atomically
+        // with the source report in a single transaction.
+        final runningFeetReport = _deriveRunningFeetReport(e.report);
+        final efficiency = _deriveWritingEfficiency(e.report);
+
+        await sheetRepository.submitProductionDetailsReport(
+          e.report,
+          runningFeetReport: runningFeetReport,
+          writingEfficiency: efficiency,
+          replaceId: e.replaceId,
+        );
         emit(SheetReportsSubmitted('Production Details Report submitted'));
       } catch (err) {
         emit(SheetReportsError(err.toString()));
@@ -1072,13 +1076,17 @@ class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
     });
   }
 
-  /// Computes and persists a running-feet efficiency report from production details.
-  Future<void> _generateRunningFeetReport(
+  /// Computes a [SheetProductionRunningFeetReport] derived from the submitted
+  /// production details. Pure — the caller persists it atomically with the
+  /// source report.
+  SheetProductionRunningFeetReport? _deriveRunningFeetReport(
     SheetProductionDetailsReport report,
-  ) async {
+  ) {
     final productionRunningFeet = report.totalRunningFeet;
-    if (productionRunningFeet == 0) return;
+    if (productionRunningFeet == 0) return null;
 
+    // TODO(P0-7): build segments from lineItems[i].timeOfChange and credit
+    // maintenance feet from the health report for the same machine/date/shift.
     const shiftHours = 12.0;
     final thicknessDensityFeet = <String, double>{};
     for (final li in report.lineItems) {
@@ -1091,7 +1099,7 @@ class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
       0,
       (s, li) => s + li.totalRunningFeet,
     );
-    if (lineItemsTotal == 0) return;
+    if (lineItemsTotal == 0) return null;
 
     final segments = thicknessDensityFeet.entries.map((e) {
       final parts = e.key.split('|');
@@ -1104,7 +1112,7 @@ class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
 
     final targetRunningFeet = Calculations.calculateTargetWeight(
       segments: segments,
-      targetPerHour: sheetTargets,
+      targetPerHour: sheetTargets(),
     );
 
     const maintenanceRunningFeet = 0.0;
@@ -1115,36 +1123,32 @@ class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
       targetRunningFeet,
     );
 
-    await sheetRepository.submitProductionRunningFeetReport(
-      SheetProductionRunningFeetReport(
-        date: report.date,
-        machineNumber: report.machineNumber,
-        shift: report.shift,
-        productionRunningFeet: productionRunningFeet,
-        maintenanceRunningFeet: maintenanceRunningFeet,
-        totalProductionRunningFeet: totalProductionRunningFeet,
-        targetRunningFeet: targetRunningFeet,
-        efficiencyPercentage: efficiency,
-        createdBy: report.createdBy,
-      ),
+    return SheetProductionRunningFeetReport(
+      date: report.date,
+      machineNumber: report.machineNumber,
+      shift: report.shift,
+      productionRunningFeet: productionRunningFeet,
+      maintenanceRunningFeet: maintenanceRunningFeet,
+      totalProductionRunningFeet: totalProductionRunningFeet,
+      targetRunningFeet: targetRunningFeet,
+      efficiencyPercentage: efficiency,
+      createdBy: report.createdBy,
     );
   }
 
-  Future<void> _generateWritingEfficiency(
+  ReportWritingEfficiencyRecord _deriveWritingEfficiency(
     SheetProductionDetailsReport report,
-  ) async {
+  ) {
     final submittedAt = report.submittedAt ?? DateTime.now();
     final shiftEnd = Calculations.shiftEndTime(report.date, report.shift);
-    await sheetRepository.submitWritingEfficiency(
-      ReportWritingEfficiencyRecord(
-        date: report.date,
-        machineNumber: report.machineNumber,
-        shift: report.shift,
-        submittedAt: submittedAt,
-        shiftEndTime: shiftEnd,
-        score: Calculations.reportWritingScore(submittedAt, shiftEnd),
-        operatorId: report.createdBy,
-      ),
+    return ReportWritingEfficiencyRecord(
+      date: report.date,
+      machineNumber: report.machineNumber,
+      shift: report.shift,
+      submittedAt: submittedAt,
+      shiftEndTime: shiftEnd,
+      score: Calculations.reportWritingScore(submittedAt, shiftEnd),
+      operatorId: report.createdBy,
     );
   }
 }

@@ -31,8 +31,11 @@ abstract class FrameRepository {
 
   // Production Details Report
   Future<void> submitProductionDetailsReport(
-    FrameProductionDetailsReport report,
-  );
+    FrameProductionDetailsReport report, {
+    FrameProductionWeightReport? weightReport,
+    ReportWritingEfficiencyRecord? writingEfficiency,
+    String? replaceId,
+  });
   Future<List<FrameProductionDetailsReport>> getProductionDetailsReports({
     String? machineNumber,
     DateTime? startDate,
@@ -87,6 +90,7 @@ abstract class FrameRepository {
   Future<Map<String, double>> getMonthlyAggregates(
     String operatorId,
     int year,
-    int month,
-  );
+    int month, {
+    List<String> assignedMachines = const [],
+  });
 }
