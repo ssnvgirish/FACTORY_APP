@@ -240,8 +240,11 @@ service cloud.firestore {
       allow read: if active();
       allow create: if active() && validReportCreate()
         && canWriteFrameMachine(machine());
-      allow update: if canModerateFrameMachine(resource.data.machineNumber);
-      // The edit flow is delete + re-create inside the 1-hour window.
+      allow update: if canModerateFrameMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && canWriteFrameMachine(resource.data.machineNumber));
+      // Same-shift edits overwrite the deterministic id (an update); the
+      // 1-hour owner window above lets operators do that. Id-changing edits
+      // are delete + re-create.
       allow delete: if canModerateFrameMachine(resource.data.machineNumber)
         || (withinCreatedWindow() && canWriteFrameMachine(resource.data.machineNumber));
     }
@@ -315,7 +318,8 @@ service cloud.firestore {
       allow read: if active();
       allow create: if active() && validReportCreate()
         && canWriteSheetMachine(machine());
-      allow update: if canModerateSheetMachine(resource.data.machineNumber);
+      allow update: if canModerateSheetMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && canWriteSheetMachine(resource.data.machineNumber));
       allow delete: if canModerateSheetMachine(resource.data.machineNumber)
         || (withinCreatedWindow() && canWriteSheetMachine(resource.data.machineNumber));
     }
@@ -387,7 +391,8 @@ service cloud.firestore {
       allow read: if active();
       allow create: if active() && validReportCreate()
         && canWriteScrapMachine(machine());
-      allow update: if canModerateScrapMachine(resource.data.machineNumber);
+      allow update: if canModerateScrapMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && canWriteScrapMachine(resource.data.machineNumber));
       allow delete: if canModerateScrapMachine(resource.data.machineNumber)
         || (withinCreatedWindow() && canWriteScrapMachine(resource.data.machineNumber));
     }

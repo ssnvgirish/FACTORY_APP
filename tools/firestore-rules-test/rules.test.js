@@ -438,3 +438,20 @@ test('operator cannot delete derived reports after the edit window', async () =>
   await assertFails(db.doc('frame_production_weight_reports/derived-w-late').delete());
   await assertFails(db.doc('frame_writing_efficiencies/derived-we-late').delete());
 });
+
+// ── Production-details edit-window update (deterministic-id overwrite) ─────
+
+test('operator can update own production details inside the edit window', async () => {
+  const db = as('op1');
+  const ref = db.doc('frame_production_details_reports/pd-upd');
+  await assertSucceeds(ref.set(productionDetails()));
+  await assertSucceeds(ref.update({ totalWeight: 120 }));
+});
+
+test('operator cannot update production details after the edit window', async () => {
+  const db = as('op1');
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const ref = db.doc('frame_production_details_reports/pd-upd-old');
+  await assertSucceeds(ref.set(productionDetails({ submittedAt: old })));
+  await assertFails(ref.update({ totalWeight: 120 }));
+});

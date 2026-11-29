@@ -127,19 +127,27 @@ class StockLedger {
     required List<StockLine> lines,
     double producedAmount = 0,
   }) async {
+    // Firestore requires all transaction reads to happen before any write, so
+    // read every counter doc first, then write.
     final totalsRef = db.collection(Col.stockTotals).doc(kind);
     final totalsSnap = await tx.get(totalsRef);
     final totals = totalsSnap.data() ?? const <String, dynamic>{};
+
+    final variantData = <String, Map<String, dynamic>>{};
+    for (final l in lines) {
+      final ref = db.collection(Col.stockVariants).doc(variantDocId(kind, l));
+      final snap = await tx.get(ref);
+      variantData[variantDocId(kind, l)] =
+          snap.data() ?? const <String, dynamic>{};
+    }
 
     var packedAmount = 0.0;
     var rejectedAmount = 0.0;
     for (final l in lines) {
       packedAmount += l.packedAmount;
       rejectedAmount += l.rejectedAmount;
-      final ref = db.collection(Col.stockVariants).doc(variantDocId(kind, l));
-      final snap = await tx.get(ref);
-      final m = snap.data() ?? const <String, dynamic>{};
-      tx.set(ref, {
+      final m = variantData[variantDocId(kind, l)] ?? const <String, dynamic>{};
+      tx.set(db.collection(Col.stockVariants).doc(variantDocId(kind, l)), {
         'kind': kind,
         'variant': l.variant,
         'density': l.density,

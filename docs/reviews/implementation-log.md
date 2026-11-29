@@ -112,3 +112,31 @@ Sequenced remediation of the findings in `docs/reviews/2026-11-29-architecture-a
 **Verification**
 - `flutter test` → **443/443 pass** (updated 6 test files' constructor args to the closure form).
 - `flutter analyze lib test` → no new issues.
+
+## Iteration 6 — Dead-code removal + CI ✅
+
+**Changed**
+- Removed dead code (zero importers): `lib/features/frames/data/models/frame_models.dart`, `lib/features/sheets/data/models/sheet_models.dart`, `lib/core/utils/date_value_codec.dart` (~686 lines total).
+- Removed tracked artifacts: `analysis_output.txt` (stale analyzer dump) and `auth_users.json` (Firebase Auth export containing a password hash + salt); added both to `.gitignore`.
+- Added `.github/workflows/ci.yml` — Flutter analyze + test job and a Firestore-rules emulator job.
+
+**Verification**
+- `flutter test` → **443/443 pass**; `flutter analyze lib test` → 0 errors/warnings (5 pre-existing deprecation *infos* in `reference_tables_page.dart`, left as-is because they are not in remediation scope); Firestore rules → **27/27 pass**.
+
+**Remaining follow-ups (recorded in the review doc, not blocking):**
+- Efficiency formula (proportional 12h split + maintenance weight = 0) is still `TODO(P0-7)` across frames/sheets/scrap — needs the health-report maintenance duration wired in and a confirmed target formula.
+- Machine-scoped *reads* are not enforced (rules can't filter list queries) — a client/query-shape change.
+- Stock counters are still client-written (server-side ownership via Cloud Function is the follow-up).
+- Admin reference-table UX: weightage-sum enforcement, per-row `>0` validation, orphaned-master-reference check.
+- Dashboard reads are unbounded (count/sum aggregation queries + a nav link are pending).
+- Legacy `salary_calculations` duplicates and orphaned derived reports predating the deterministic-id change would benefit from a one-time cleanup.
+
+## Re-review pass (post-commit) — 2 regressions found and fixed ✅
+
+Fresh review of the committed work found two bugs introduced by the earlier iterations (both in code paths only partly covered by the original tests):
+
+1. **`StockLedger.applyTx` violated Firestore's "all reads before writes" rule.** It read+set each variant doc inside the same loop, so a production report with 2+ distinct line items would fail the transaction (`Firestore transactions require all reads to be executed before all writes`). The single-line-item tests masked it. Fixed to read every counter doc first, then write. Added a multi-variant regression test (`test/features/frames/frame_remote_datasource_test.dart`).
+2. **Production-details `update` rule denied the operator's own edit.** After deterministic ids, a same-shift edit overwrites the same doc id (an *update*), but `allow update` was manager/senior only — so a machine operator could no longer edit within the 1-hour window. Added the owner edit-window branch to `update` for frame/sheet/scrap production details, and added rules tests for owner update inside/outside the window.
+
+**Verification after fixes**
+- `flutter test` → **444/444 pass**; `flutter analyze` → 0 errors/warnings (5 pre-existing infos); Firestore rules → **29/29 pass**.

@@ -369,4 +369,58 @@ void main() {
     final saved = (await ds.getProductionDetailsReports()).single;
     expect(saved.lineItems.single.timeOfChange, DateTime(2026, 11, 10, 15, 0));
   });
+
+  test(
+    'multi-variant production submit updates each variant and reverses',
+    () async {
+      final report = FrameProductionDetailsReport(
+        date: DateTime(2026, 11, 10),
+        machineNumber: 'Frame Machine 1',
+        shift: 'Day',
+        lineItems: [
+          FrameProductionLineItem(
+            section: '3x2',
+            density: '0.8',
+            color: 'White',
+            length: 10,
+            quantity: 4,
+            perPieceWeight: 5,
+            totalWeight: 20,
+          ),
+          FrameProductionLineItem(
+            section: '4x2',
+            density: '0.8',
+            color: 'Brown',
+            length: 12,
+            quantity: 6,
+            perPieceWeight: 6,
+            totalWeight: 36,
+          ),
+        ],
+        totalQuantity: 10,
+        totalWeight: 56,
+        createdBy: 'u1',
+        submittedAt: DateTime(2026, 11, 10, 18),
+      );
+
+      await ds.submitProductionDetailsReport(report);
+      var stock = await StockLedger.read(db, StockKind.frame);
+      expect(stock.totalProduced, 56);
+      expect(stock.variants, hasLength(2));
+      expect(stock.variants.map((v) => v.produced).toSet(), {4, 6});
+
+      // Idempotent resubmit must not double-count.
+      await ds.submitProductionDetailsReport(report);
+      stock = await StockLedger.read(db, StockKind.frame);
+      expect(stock.totalProduced, 56);
+      expect(stock.variants, hasLength(2));
+
+      await ds.deleteProductionDetailsReport(
+        (await ds.getProductionDetailsReports()).single.id!,
+      );
+      stock = await StockLedger.read(db, StockKind.frame);
+      expect(stock.totalProduced, 0);
+      expect(stock.variants.map((v) => v.produced).toSet(), {0});
+    },
+  );
 }
