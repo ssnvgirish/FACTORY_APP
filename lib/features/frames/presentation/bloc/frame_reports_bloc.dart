@@ -865,31 +865,23 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
     final productionWeight = report.totalWeight;
     if (productionWeight == 0) return null;
 
-    // TODO(P0-7): build segments from lineItems[i].timeOfChange instead of
-    // splitting the shift proportionally to weight, and credit maintenance
-    // weight from the health report for the same machine/date/shift.
-    const shiftHours = 12.0;
-    final sectionDensityWeights = <String, double>{}; // key = "section|density"
-    for (final li in report.lineItems) {
-      final key = '${li.section}|${li.density}';
-      sectionDensityWeights[key] =
-          (sectionDensityWeights[key] ?? 0) + li.totalWeight;
-    }
-
-    final lineItemsTotal = report.lineItems.fold<double>(
-      0,
-      (s, li) => s + li.totalWeight,
+    // Target = Σ(segment duration × section/density rate), using the
+    // time-of-change the operator records when the running section changes.
+    final shiftEnd = Calculations.shiftEndTime(report.date, report.shift);
+    final shiftStart = shiftEnd.subtract(const Duration(hours: 12));
+    final segments = Calculations.deriveProductionSegments(
+      lineItems: report.lineItems
+          .map(
+            (li) => <String, dynamic>{
+              'section': li.section,
+              'density': li.density,
+              'timeOfChange': li.timeOfChange,
+            },
+          )
+          .toList(),
+      shiftStart: shiftStart,
+      shiftEnd: shiftEnd,
     );
-    if (lineItemsTotal == 0) return null;
-
-    final segments = sectionDensityWeights.entries.map((e) {
-      final parts = e.key.split('|');
-      return <String, dynamic>{
-        'section': parts[0],
-        'density': parts.length > 1 ? parts[1] : '',
-        'durationHours': (e.value / lineItemsTotal) * shiftHours,
-      };
-    }).toList();
 
     final targetWeight = Calculations.calculateTargetWeight(
       segments: segments,
@@ -897,8 +889,8 @@ class FrameReportsBloc extends Bloc<FrameReportsEvent, FrameReportsState> {
     );
     if (targetWeight == 0) return null;
 
-    // Frame health reports track ratings only, not maintenance duration,
-    // so maintenance weight credit is zero.
+    // Frames/sheets do not credit maintenance weight (no maintenance variable
+    // in their salary model), so it stays zero.
     const maintenanceWeight = 0.0;
     final totalProductionWeight = productionWeight + maintenanceWeight;
     final efficiency = Calculations.productionEfficiency(

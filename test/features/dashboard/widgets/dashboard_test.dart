@@ -26,7 +26,7 @@ void main() {
       expect: () => [isA<DashboardLoading>(), isA<DashboardLoaded>()],
       verify: (bloc) {
         final state = bloc.state as DashboardLoaded;
-        expect(state.summary.pendingApprovals, 3);
+        expect(state.summary.healthReportsToday, 3);
         expect(state.summary.todayFrameWeight, 1200.0);
       },
     );
@@ -46,7 +46,8 @@ void main() {
       'emits [DashboardLoaded] on RefreshDashboard after auto-load',
       build: () {
         when(() => mockRepo.getDashboardSummary()).thenAnswer(
-          (_) async => TestFactories.fakeDashboardSummary(pendingApprovals: 5),
+          (_) async =>
+              TestFactories.fakeDashboardSummary(healthReportsToday: 5),
         );
         return DashboardBloc(mockRepo);
       },
@@ -54,7 +55,7 @@ void main() {
       expect: () => [isA<DashboardLoading>(), isA<DashboardLoaded>()],
       verify: (bloc) {
         final state = bloc.state as DashboardLoaded;
-        expect(state.summary.pendingApprovals, 5);
+        expect(state.summary.healthReportsToday, 5);
       },
     );
 

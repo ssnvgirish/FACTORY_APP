@@ -1085,36 +1085,32 @@ class SheetReportsBloc extends Bloc<SheetReportsEvent, SheetReportsState> {
     final productionRunningFeet = report.totalRunningFeet;
     if (productionRunningFeet == 0) return null;
 
-    // TODO(P0-7): build segments from lineItems[i].timeOfChange and credit
-    // maintenance feet from the health report for the same machine/date/shift.
-    const shiftHours = 12.0;
-    final thicknessDensityFeet = <String, double>{};
-    for (final li in report.lineItems) {
-      final key = '${li.thickness}|${li.density}';
-      thicknessDensityFeet[key] =
-          (thicknessDensityFeet[key] ?? 0) + li.totalRunningFeet;
-    }
-
-    final lineItemsTotal = report.lineItems.fold<double>(
-      0,
-      (s, li) => s + li.totalRunningFeet,
+    // Target = Σ(segment duration × thickness/density rate), using the
+    // time-of-change the operator records when the running thickness changes.
+    final shiftEnd = Calculations.shiftEndTime(report.date, report.shift);
+    final shiftStart = shiftEnd.subtract(const Duration(hours: 12));
+    final segments = Calculations.deriveProductionSegments(
+      lineItems: report.lineItems
+          .map(
+            (li) => <String, dynamic>{
+              'section': li.thickness,
+              'density': li.density,
+              'timeOfChange': li.timeOfChange,
+            },
+          )
+          .toList(),
+      shiftStart: shiftStart,
+      shiftEnd: shiftEnd,
     );
-    if (lineItemsTotal == 0) return null;
-
-    final segments = thicknessDensityFeet.entries.map((e) {
-      final parts = e.key.split('|');
-      return <String, dynamic>{
-        'section': parts[0],
-        'density': parts.length > 1 ? parts[1] : '',
-        'durationHours': (e.value / lineItemsTotal) * shiftHours,
-      };
-    }).toList();
 
     final targetRunningFeet = Calculations.calculateTargetWeight(
       segments: segments,
       targetPerHour: sheetTargets(),
     );
+    if (targetRunningFeet == 0) return null;
 
+    // Sheets do not credit maintenance feet (no maintenance variable in the
+    // salary model), so it stays zero.
     const maintenanceRunningFeet = 0.0;
     final totalProductionRunningFeet =
         productionRunningFeet + maintenanceRunningFeet;

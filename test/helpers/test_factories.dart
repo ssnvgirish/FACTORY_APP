@@ -546,7 +546,7 @@ class TestFactories {
   static DashboardSummary fakeDashboardSummary({
     int totalOperators = 10,
     int activeOperators = 8,
-    int pendingApprovals = 3,
+    int healthReportsToday = 3,
     double todayFrameWeight = 1200.0,
     double todaySheetRunningFeet = 3500.0,
     double avgFrameEfficiency = 85.5,
@@ -555,7 +555,7 @@ class TestFactories {
     return DashboardSummary(
       totalOperators: totalOperators,
       activeOperators: activeOperators,
-      pendingApprovals: pendingApprovals,
+      healthReportsToday: healthReportsToday,
       todayFrameWeight: todayFrameWeight,
       todaySheetRunningFeet: todaySheetRunningFeet,
       avgFrameEfficiency: avgFrameEfficiency,

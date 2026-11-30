@@ -140,3 +140,76 @@ Fresh review of the committed work found two bugs introduced by the earlier iter
 
 **Verification after fixes**
 - `flutter test` → **444/444 pass**; `flutter analyze` → 0 errors/warnings (5 pre-existing infos); Firestore rules → **29/29 pass**.
+
+## Iteration 7 — Efficiency target formula (P0-7) ✅
+
+**Changed**
+- `lib/core/utils/calculations.dart` — `deriveProductionSegments` now carries `density` (so targets resolve by `section|density`, matching the target tables).
+- `lib/features/frames/presentation/bloc/frame_reports_bloc.dart` — `_deriveWeightReport` builds target from the operator's `timeOfChange` segments instead of splitting 12 hours proportionally to produced weight.
+- `lib/features/sheets/presentation/bloc/sheet_reports_bloc.dart` — same for running feet (thickness/density segments).
+- `lib/features/scrap_regrind/presentation/bloc/scrap_regrind_bloc.dart` — production weight now credits maintenance weight from the machine-health report (`c` hours × target/hour) and keeps the full 12-hour shift target (requirement §5), so a full-rate operator with maintenance still scores 100%.
+
+**Assumption recorded (payroll-relevant):**
+- Frames/sheets still credit **zero** maintenance weight — their salary model (README) has no maintenance variable, so only the target formula was corrected there. Scrap's maintenance credit follows requirement.txt §5 exactly.
+
+**Verification**
+- `flutter test` → **447/447 pass** (added: density propagation in segment derivation; scrap full-rate-with-maintenance = 100% formula test).
+- `flutter analyze lib test` → no new issues.
+
+## Iteration 8 — Machine-scoped reads ✅
+
+**Changed**
+- Added `lib/core/utils/machine_access.dart` — `allowedMachines(context, machines)` returns the subset of machines the current user may view; a machine operator with no broader role is restricted to `assignedMachines`.
+- `lib/core/widgets/report_list_page_shell.dart` — the shared list chrome now:
+  - restricts the machine dropdown to the operator's assigned machines (no "All machines" for restricted operators),
+  - auto-selects the first assigned machine so the query is always server-scoped to one of their machines (never "all machines"),
+  - shows an access message (and issues no query) when the operator has no machine in that section.
+
+**Verification**
+- `flutter test` → **449/449 pass** (added shell tests: restricted operator auto-selection + no-access message).
+- `flutter analyze lib test` → 0 errors/warnings (5 pre-existing deprecation infos).
+
+**Still open (small, follow-up):**
+- Form machine dropdowns and the calendar/monthly drill-down pages still list all machines; they are write-side/server-enforced and secondary views respectively, so they were left out of this pass.
+
+## Iteration 8b — Machine-scoped forms + calendar/monthly views ✅
+
+**Changed**
+- `lib/core/widgets/report_calendar_view.dart` — `MachineCalendarScaffold` (production/maintenance/packing calendars) now restricts the machine selector to the operator's assigned machines and auto-selects the first; shows an access message when the operator has none in that section.
+- 17 form pages (frames/sheets/scrap) and `frame_machine_monthly_page.dart` — machine dropdowns now use `allowedMachines(context, …)` instead of the full `ddp.*Machines` list.
+- The two sheet forms that defaulted to `ddp.sheetMachines.first` now default to the operator's first allowed machine.
+
+**Verification**
+- `flutter test` → **449/449 pass**; `flutter analyze lib test` → no new issues.
+
+**Note**
+- Admin-only pages (`reference_tables_page.dart`, `user_management_page.dart`) intentionally still show all machines.
+
+## Iteration 9 — Dashboard labels + nav link ✅
+
+**Changed**
+- `lib/features/dashboard/**` — renamed the misleading `pendingApprovals` metric to `healthReportsToday` (there is no approval workflow) across entity, datasource, page, and tests; the card now reads "Health Reports Today".
+- `lib/features/dashboard/presentation/pages/dashboard_page.dart` — fixed "Today's Frames" unit from `lbs` to `kg`.
+- `lib/core/router/app_router.dart` — managers/admins now get a `Dashboard` tab in the bottom nav (previously the `/dashboard` route was unreachable).
+
+**Verification**
+- `flutter test` → **449/449 pass**; `flutter analyze lib test` → no new issues.
+
+**Left for a follow-up (needs care, not done here):**
+- The dashboard still issues ~10 read round trips (including a full `users` read just to count operators). Converting these to `count()`/aggregate queries and scoping the summary by machine is a larger change with fake-emulator implications.
+
+## Iteration 10 — Dashboard read-cost optimization ✅
+
+**Changed**
+- `lib/features/dashboard/data/datasources/dashboard_remote_datasource.dart` — `getDashboardSummary` now uses Firestore aggregate queries instead of loading documents:
+  - operator counts via `count()` (total + `isActive`), so the dashboard no longer reads every user document (which includes phone numbers and fixed salaries);
+  - "health reports today" via `count()` on a date range;
+  - efficiency averages via `average('efficiencyPercentage')` over the week index.
+- Production-details week (per-day chart + today totals) and stock counters remain document reads (the chart needs per-row values).
+
+**Verification**
+- `flutter test` → **449/449 pass** (the dashboard datasource test now exercises `count()`/`average()` through the fake).
+- `flutter analyze lib test` → no new issues.
+
+**Effect**
+- The previously-unbounded `users` read (all operator PII) is gone, and health/efficiency are now index-only aggregates. Remaining reads are bounded (7-day production details) or single-document (stock counters).

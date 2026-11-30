@@ -5,7 +5,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
 import '../theme/app_theme.dart';
+import '../utils/machine_access.dart';
 import '../utils/report_week_range.dart';
+import 'common_widgets.dart';
 
 class ReportListQuery {
   final String? machineNumber;
@@ -49,6 +51,8 @@ class ReportListPageShell extends StatefulWidget {
 
 class _ReportListPageShellState extends State<ReportListPageShell> {
   String? _machine;
+  late List<String> _allowedMachines;
+  late bool _restricted;
   late DateTime _fromDate;
   late DateTime _toDate;
   late ReportListQuery _activeQuery;
@@ -57,13 +61,24 @@ class _ReportListPageShellState extends State<ReportListPageShell> {
   @override
   void initState() {
     super.initState();
+    // Machine operators see only their assigned machines; everyone else sees
+    // the full list. When restricted, the machine filter is forced to one of
+    // the operator's machines so the query is never sent for "all machines".
+    _allowedMachines = allowedMachines(context, widget.machines);
+    _restricted = _allowedMachines.length != widget.machines.length;
+    if (_restricted && _allowedMachines.isNotEmpty) {
+      _machine = _allowedMachines.first;
+    }
+
     final range = ReportWeekRange.initial();
     _fromDate = range.start;
     _toDate = range.end;
     _activeQuery = _buildQuery();
     _subscribeRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onQueryChanged(_activeQuery);
+      if (mounted && !(_restricted && _allowedMachines.isEmpty)) {
+        widget.onQueryChanged(_activeQuery);
+      }
     });
   }
 
@@ -146,6 +161,16 @@ class _ReportListPageShellState extends State<ReportListPageShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (_restricted && _allowedMachines.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.title)),
+        body: const EmptyStateWidget(
+          message: 'You don\'t have access to any machines in this section',
+          icon: Icons.lock_outline,
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       floatingActionButton: widget.floatingActionButton,
@@ -160,7 +185,7 @@ class _ReportListPageShellState extends State<ReportListPageShell> {
                 children: [
                   Row(
                     children: [
-                      if (widget.machines.isNotEmpty) ...[
+                      if (_allowedMachines.isNotEmpty) ...[
                         Expanded(
                           child: DropdownButtonFormField<String>(
                             key: ValueKey(_machine ?? 'all'),
@@ -171,11 +196,12 @@ class _ReportListPageShellState extends State<ReportListPageShell> {
                               isDense: true,
                             ),
                             items: [
-                              const DropdownMenuItem<String>(
-                                value: '',
-                                child: Text('All machines'),
-                              ),
-                              ...widget.machines.map(
+                              if (!_restricted)
+                                const DropdownMenuItem<String>(
+                                  value: '',
+                                  child: Text('All machines'),
+                                ),
+                              ..._allowedMachines.map(
                                 (machine) => DropdownMenuItem(
                                   value: machine,
                                   child: Text(machine),

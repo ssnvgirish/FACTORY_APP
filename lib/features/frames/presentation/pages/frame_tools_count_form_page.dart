@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/dropdown_config_provider.dart';
+import '../../../../core/utils/machine_access.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/common_widgets.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
@@ -121,7 +122,7 @@ class _FrameToolsCountFormPageState extends State<FrameToolsCountFormPage> {
                   decoration: const InputDecoration(
                     labelText: 'Machine Number',
                   ),
-                  items: ddp.frameMachines
+                  items: allowedMachines(context, ddp.frameMachines)
                       .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                       .toList(),
                   onChanged: (v) => setState(() => _machineNumber = v),

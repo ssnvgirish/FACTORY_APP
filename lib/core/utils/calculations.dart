@@ -307,7 +307,8 @@ class Calculations {
   }
 
   /// Derive production time segments from time-of-change entries.
-  /// Returns list of {section, durationHours}.
+  /// Each segment carries the section/density that was running for its
+  /// duration. Returns list of {section, density, durationHours}.
   static List<Map<String, dynamic>> deriveProductionSegments({
     required List<Map<String, dynamic>> lineItems,
     required DateTime shiftStart,
@@ -319,6 +320,7 @@ class Calculations {
     for (int i = 0; i < lineItems.length; i++) {
       final item = lineItems[i];
       final section = item['section'] as String;
+      final density = item['density'] as String? ?? '';
 
       DateTime segStart;
       DateTime segEnd;
@@ -336,7 +338,11 @@ class Calculations {
       }
 
       final hours = segEnd.difference(segStart).inMinutes / 60.0;
-      segments.add({'section': section, 'durationHours': max(0, hours)});
+      segments.add({
+        'section': section,
+        'density': density,
+        'durationHours': max(0, hours),
+      });
     }
 
     return segments;

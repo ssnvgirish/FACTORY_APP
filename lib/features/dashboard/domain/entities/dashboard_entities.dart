@@ -3,7 +3,7 @@ import 'package:equatable/equatable.dart';
 class DashboardSummary extends Equatable {
   final int totalOperators;
   final int activeOperators;
-  final int pendingApprovals;
+  final int healthReportsToday;
   final double todayFrameWeight;
   final double todaySheetRunningFeet;
   final double avgFrameEfficiency;
@@ -16,7 +16,7 @@ class DashboardSummary extends Equatable {
   const DashboardSummary({
     required this.totalOperators,
     required this.activeOperators,
-    required this.pendingApprovals,
+    required this.healthReportsToday,
     required this.todayFrameWeight,
     required this.todaySheetRunningFeet,
     required this.avgFrameEfficiency,
@@ -31,7 +31,7 @@ class DashboardSummary extends Equatable {
   List<Object?> get props => [
     totalOperators,
     activeOperators,
-    pendingApprovals,
+    healthReportsToday,
     todayFrameWeight,
     todaySheetRunningFeet,
     avgFrameEfficiency,

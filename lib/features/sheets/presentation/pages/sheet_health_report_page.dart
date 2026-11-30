@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/dropdown_config_provider.dart';
+import '../../../../core/utils/machine_access.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/calculations.dart';
 import '../../../../core/widgets/common_widgets.dart';
@@ -130,9 +131,10 @@ class _SheetHealthReportPageState extends State<SheetHealthReportPage> {
           DropdownButtonFormField<String>(
             initialValue: _selectedMachine,
             decoration: const InputDecoration(labelText: 'Machine Number'),
-            items: ddp.sheetMachines
-                .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                .toList(),
+            items: allowedMachines(
+              context,
+              ddp.sheetMachines,
+            ).map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
             onChanged: (v) => setState(() => _selectedMachine = v),
             validator: (v) => v == null ? 'Select a machine' : null,
           ),

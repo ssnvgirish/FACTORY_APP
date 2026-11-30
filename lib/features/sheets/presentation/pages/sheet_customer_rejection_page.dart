@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/dropdown_config_provider.dart';
+import '../../../../core/utils/machine_access.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/calculations.dart';
 import '../../../../core/utils/validators.dart';
@@ -31,9 +32,10 @@ class _SheetCustomerRejectionPageState
   @override
   void initState() {
     super.initState();
+    final allowed = allowedMachines(context, ddp.sheetMachines);
     _selectedMachine = widget.machineId.isNotEmpty
         ? widget.machineId
-        : ddp.sheetMachines.first;
+        : (allowed.isNotEmpty ? allowed.first : ddp.sheetMachines.first);
     context.read<SheetReportsBloc>().add(
       LoadSheetCustomerRejectionReports(machineNumber: _selectedMachine),
     );
@@ -160,7 +162,7 @@ class _SheetCustomerRejectionPageState
               DropdownButtonFormField<String>(
                 initialValue: _selectedMachine,
                 decoration: const InputDecoration(labelText: 'Machine Number'),
-                items: ddp.sheetMachines
+                items: allowedMachines(context, ddp.sheetMachines)
                     .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                     .toList(),
                 onChanged: (v) => setState(() => _selectedMachine = v!),

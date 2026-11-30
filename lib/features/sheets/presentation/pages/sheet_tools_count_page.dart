@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../../core/services/dropdown_config_provider.dart';
+import '../../../../core/utils/machine_access.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/common_widgets.dart';
 import '../../../frames/domain/entities/frame_entities.dart';
@@ -25,9 +26,10 @@ class _SheetToolsCountPageState extends State<SheetToolsCountPage> {
   @override
   void initState() {
     super.initState();
+    final allowed = allowedMachines(context, ddp.sheetMachines);
     _selectedMachine = widget.machineId.isNotEmpty
         ? widget.machineId
-        : ddp.sheetMachines.first;
+        : (allowed.isNotEmpty ? allowed.first : ddp.sheetMachines.first);
     context.read<SheetReportsBloc>().add(
       LoadSheetToolsCountReports(machineNumber: _selectedMachine),
     );
@@ -113,9 +115,10 @@ class _SheetToolsCountPageState extends State<SheetToolsCountPage> {
             DropdownButtonFormField<String>(
               initialValue: _selectedMachine,
               decoration: const InputDecoration(labelText: 'Machine'),
-              items: ddp.sheetMachines
-                  .map((m) => DropdownMenuItem(value: m, child: Text(m)))
-                  .toList(),
+              items: allowedMachines(
+                context,
+                ddp.sheetMachines,
+              ).map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
               onChanged: (v) => setState(() => _selectedMachine = v!),
             ),
             const SizedBox(height: 12),

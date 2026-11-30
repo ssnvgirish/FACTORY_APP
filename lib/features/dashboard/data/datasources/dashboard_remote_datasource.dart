@@ -18,21 +18,34 @@ class DashboardRemoteDatasource {
     final todayStart = DateTime(now.year, now.month, now.day);
     final weekAgo = todayStart.subtract(const Duration(days: 7));
 
-    // Operators
-    final users = (await _db.collection(Col.users).get()).docs
-        .map(DocRow.fromSnapshot)
-        .toList();
-    final totalOps = users.length;
-    final activeOps = users.where((u) => u.flag('isActive')).length;
+    // Operator counts via aggregate — avoids loading every user document
+    // (which also contains phone numbers and fixed salaries).
+    final totalOps = (await _db.collection(Col.users).count().get()).count ?? 0;
+    final activeOps =
+        (await _db
+                .collection(Col.users)
+                .where('isActive', isEqualTo: true)
+                .count()
+                .get())
+            .count ??
+        0;
 
-    // Reports submitted today (frame + sheet health)
-    final frameHealth = await _reports.list(Col.frameHealth, startDate: todayStart);
-    final sheetHealth = await _reports.list(Col.sheetHealth, startDate: todayStart);
-    final pendingCount = frameHealth.length + sheetHealth.length;
+    // Health reports today via aggregate count (was a full doc read).
+    final healthToday =
+        (await _countSince(Col.frameHealth, todayStart)) +
+        (await _countSince(Col.sheetHealth, todayStart));
 
-    // One week-range query per production collection; "today" is a subset.
-    final weekFrame = await _reports.list(Col.frameProductionDetails, startDate: weekAgo);
-    final weekSheet = await _reports.list(Col.sheetProductionDetails, startDate: weekAgo);
+    // Production details are still read as documents: the per-day chart and
+    // today's totals need each row (embedded line items are not fetched here
+    // beyond what the query returns).
+    final weekFrame = await _reports.list(
+      Col.frameProductionDetails,
+      startDate: weekAgo,
+    );
+    final weekSheet = await _reports.list(
+      Col.sheetProductionDetails,
+      startDate: weekAgo,
+    );
 
     bool isToday(DocRow r) => !r.date('date').isBefore(todayStart);
     final todayFrameWeight = weekFrame
@@ -42,67 +55,89 @@ class DashboardRemoteDatasource {
         .where(isToday)
         .fold<double>(0, (s, r) => s + r.real('totalRunningFeet'));
 
-    Map<String, double> byDay(List<DocRow> rows, String field) {
-      final out = <String, double>{};
-      for (final r in rows) {
-        final d = r.date('date');
-        final key = '${d.year}-${d.month}-${d.day}';
-        out[key] = (out[key] ?? 0) + r.real(field);
-      }
-      return out;
-    }
-
-    List<DailyProduction> toDailyList(Map<String, double> byDay) {
-      return byDay.entries.map((e) {
-        final parts = e.key.split('-').map(int.parse).toList();
-        return DailyProduction(
-          date: DateTime(parts[0], parts[1], parts[2]),
-          value: e.value,
-        );
-      }).toList()..sort((a, b) => a.date.compareTo(b.date));
-    }
+    // Efficiency averages via aggregate (index-only, no document reads).
+    final avgFrameEff = await _averageEfficiency(
+      Col.frameProductionWeight,
+      weekAgo,
+    );
+    final avgSheetEff = await _averageEfficiency(Col.sheetRunningFeet, weekAgo);
 
     final frameStock = await _stock(StockKind.frame);
     final sheetStock = await _stock(StockKind.sheet);
 
-    double avg(List<DocRow> rows) => rows.isEmpty
-        ? 0.0
-        : rows.map((r) => r.real('efficiencyPercentage')).reduce((a, b) => a + b) /
-              rows.length;
-    final avgFrameEff = avg(await _reports.list(Col.frameProductionWeight, startDate: weekAgo));
-    final avgSheetEff = avg(await _reports.list(Col.sheetRunningFeet, startDate: weekAgo));
-
     return DashboardSummary(
       totalOperators: totalOps,
       activeOperators: activeOps,
-      pendingApprovals: pendingCount,
+      healthReportsToday: healthToday,
       todayFrameWeight: todayFrameWeight,
       todaySheetRunningFeet: todaySheetFeet,
       avgFrameEfficiency: avgFrameEff,
       avgSheetEfficiency: avgSheetEff,
-      weeklyFrameProduction: toDailyList(byDay(weekFrame, 'totalWeight')),
-      weeklySheetProduction: toDailyList(byDay(weekSheet, 'totalRunningFeet')),
+      weeklyFrameProduction: _toDailyList(_byDay(weekFrame, 'totalWeight')),
+      weeklySheetProduction: _toDailyList(
+        _byDay(weekSheet, 'totalRunningFeet'),
+      ),
       frameStock: frameStock,
       sheetStock: sheetStock,
     );
   }
 
+  Map<String, double> _byDay(List<DocRow> rows, String field) {
+    final out = <String, double>{};
+    for (final r in rows) {
+      final d = r.date('date');
+      final key = '${d.year}-${d.month}-${d.day}';
+      out[key] = (out[key] ?? 0) + r.real(field);
+    }
+    return out;
+  }
+
+  List<DailyProduction> _toDailyList(Map<String, double> byDay) {
+    return byDay.entries.map((e) {
+      final parts = e.key.split('-').map(int.parse).toList();
+      return DailyProduction(
+        date: DateTime(parts[0], parts[1], parts[2]),
+        value: e.value,
+      );
+    }).toList()..sort((a, b) => a.date.compareTo(b.date));
+  }
+
+  Future<int> _countSince(String collection, DateTime since) async {
+    return (await _db
+                .collection(collection)
+                .where('date', isGreaterThanOrEqualTo: dateKey(since))
+                .count()
+                .get())
+            .count ??
+        0;
+  }
+
+  Future<double> _averageEfficiency(String collection, DateTime since) async {
+    final snap = await _db
+        .collection(collection)
+        .where('date', isGreaterThanOrEqualTo: dateKey(since))
+        .aggregate(average('efficiencyPercentage'))
+        .get();
+    return snap.getAverage('efficiencyPercentage') ?? 0;
+  }
+
   Future<StockSummary> _stock(String kind) async {
     final data = await StockLedger.read(_db, kind);
-    final breakdown = data.variants
-        .map(
-          (v) => StockLineItem(
-            variant: v.variant,
-            density: v.density,
-            color: v.color,
-            produced: v.produced,
-            packed: v.packed,
-            rejected: v.rejected,
-          ),
-        )
-        .where((item) => item.inStock != 0)
-        .toList()
-      ..sort((a, b) => b.inStock.compareTo(a.inStock));
+    final breakdown =
+        data.variants
+            .map(
+              (v) => StockLineItem(
+                variant: v.variant,
+                density: v.density,
+                color: v.color,
+                produced: v.produced,
+                packed: v.packed,
+                rejected: v.rejected,
+              ),
+            )
+            .where((item) => item.inStock != 0)
+            .toList()
+          ..sort((a, b) => b.inStock.compareTo(a.inStock));
     return StockSummary(
       totalProduced: data.totalProduced,
       totalPacked: data.totalPacked,

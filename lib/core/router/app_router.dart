@@ -281,9 +281,10 @@ class _ScaffoldWithNav extends StatelessWidget {
 
   List<_NavItem> _buildDestinations(AppUser? user) {
     final isAdmin = user != null && user.roles.contains('admin');
+    final isManager = user != null && (user.isAdmin || user.isPlantManager);
 
-    // Admin: Home (reports) + Admin only.
-    // Other roles: Home + Report dashboard.
+    // Home is always present; managers/admins also get the summary dashboard,
+    // admins get Admin, and everyone else gets the Report explorer.
     final items = <_NavItem>[
       const _NavItem(
         path: '/home',
@@ -293,6 +294,18 @@ class _ScaffoldWithNav extends StatelessWidget {
         ),
       ),
     ];
+
+    if (isManager) {
+      items.add(
+        const _NavItem(
+          path: '/dashboard',
+          destination: NavigationDestination(
+            icon: Icon(Icons.insights),
+            label: 'Dashboard',
+          ),
+        ),
+      );
+    }
 
     if (isAdmin) {
       items.add(

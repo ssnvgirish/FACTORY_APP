@@ -838,9 +838,13 @@ class ScrapRegrindBloc extends Bloc<ScrapRegrindEvent, ScrapRegrindState> {
         return;
       }
 
-      // Derived reports are computed here (pure) and persisted atomically with
-      // the source report in a single transaction.
-      final weightReport = _deriveWeightReport(event.report);
+      // Derived reports are computed here and persisted atomically with the
+      // source report in a single transaction.
+      final maintenanceHours = await _maintenanceHoursFor(event.report);
+      final weightReport = _deriveWeightReport(
+        event.report,
+        maintenanceHours: maintenanceHours,
+      );
       final efficiency = _deriveWritingEfficiency(event.report);
 
       await scrapRegrindRepository.submitProductionDetailsReport(
@@ -854,22 +858,35 @@ class ScrapRegrindBloc extends Bloc<ScrapRegrindEvent, ScrapRegrindState> {
     }
   }
 
-  /// Computes a [ScrapProductionWeightReport] derived from the submitted
-  /// production details. Pure — the caller persists it atomically with the
-  /// source report. Returns null for machines with no configured target rate.
-  ScrapProductionWeightReport? _deriveWeightReport(
+  /// Total maintenance duration for the same machine/date/shift, from the
+  /// machine health report (`c` in the requirement). Zero when none exists.
+  Future<double> _maintenanceHoursFor(
     ScrapProductionDetailsReport report,
-  ) {
+  ) async {
+    final health = await scrapRegrindRepository.getMachineHealthReport(
+      report.machineNumber,
+      report.date,
+      report.shift,
+    );
+    return health?.totalMaintenanceDurationHours ?? 0;
+  }
+
+  /// Computes a [ScrapProductionWeightReport] derived from the submitted
+  /// production details. Returns null for machines with no configured target.
+  ScrapProductionWeightReport? _deriveWeightReport(
+    ScrapProductionDetailsReport report, {
+    required double maintenanceHours,
+  }) {
     final targetPerHour = ddp.scrapTargets[report.machineNumber] ?? 0;
     if (targetPerHour <= 0) return null;
 
-    // TODO(P0-7): credit maintenance weight from the health report for the
-    // same machine/date/shift instead of hardcoding 0.
+    // Requirement §5: maintenance weight = c × target/hour, and target is the
+    // full 12-hour shift target (maintenance is credited, not removed from the
+    // target, so a full-rate operator still scores 100%).
     const shiftHours = 12.0;
-    const maintenanceHours = 0.0;
     final targetWeight = Calculations.scrapTargetWeight(
       shiftDurationHours: shiftHours,
-      maintenanceDurationHours: maintenanceHours,
+      maintenanceDurationHours: 0,
       targetWeightPerHour: targetPerHour,
     );
     final maintenanceWeight = Calculations.scrapMaintenanceWeight(

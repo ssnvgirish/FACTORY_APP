@@ -1,8 +1,28 @@
 import 'package:factory_app/core/utils/report_week_range.dart';
 import 'package:factory_app/core/widgets/report_list_page_shell.dart';
+import 'package:factory_app/features/auth/domain/entities/user_entity.dart';
+import 'package:factory_app/features/auth/domain/repositories/auth_repository.dart';
+import 'package:factory_app/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeAuthRepository extends Fake implements AuthRepository {
+  final AppUser? user;
+  _FakeAuthRepository(this.user);
+  @override
+  Future<AppUser?> getCurrentUser() async => user;
+}
+
+Future<AuthBloc> _authBlocWith(AppUser? user) async {
+  final bloc = AuthBloc(authRepository: _FakeAuthRepository(user));
+  final done = bloc.stream.firstWhere(
+    (s) => s is AuthAuthenticated || s is AuthUnauthenticated,
+  );
+  bloc.add(AuthCheckRequested());
+  await done;
+  return bloc;
+}
 
 void main() {
   testWidgets(
@@ -161,6 +181,76 @@ void main() {
     expect(queries.last.startDate, queries.first.startDate);
     expect(queries.last.endDate, queries.first.endDate);
   });
+
+  testWidgets(
+    'restricted operator sees only their machine and it auto-selects',
+    (tester) async {
+      final bloc = await _authBlocWith(
+        AppUser(
+          uid: 'u1',
+          name: 'Op',
+          roles: const ['machine_operator'],
+          assignedMachines: const ['Machine 1'],
+        ),
+      );
+      addTearDown(bloc.close);
+      final queries = <ReportListQuery>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(
+            value: bloc,
+            child: ReportListPageShell(
+              title: 'Reports',
+              machines: const ['Machine 1', 'Machine 2'],
+              onQueryChanged: queries.add,
+              bodyBuilder: (_, query) => const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('All machines'), findsNothing);
+      expect(find.text('Machine 1'), findsOneWidget);
+      expect(find.text('Machine 2'), findsNothing);
+      expect(queries.single.machineNumber, 'Machine 1');
+    },
+  );
+
+  testWidgets(
+    'operator with no machine in the section sees an access message',
+    (tester) async {
+      final bloc = await _authBlocWith(
+        AppUser(
+          uid: 'u1',
+          name: 'Op',
+          roles: const ['machine_operator'],
+          assignedMachines: const ['Sheet Machine 3'],
+        ),
+      );
+      addTearDown(bloc.close);
+      final queries = <ReportListQuery>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(
+            value: bloc,
+            child: ReportListPageShell(
+              title: 'Frame Reports',
+              machines: const ['Frame Machine 1'],
+              onQueryChanged: queries.add,
+              bodyBuilder: (_, query) => const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('access to any machines'), findsOneWidget);
+      expect(queries, isEmpty);
+    },
+  );
 }
 
 enum _SaveState { idle, saved }

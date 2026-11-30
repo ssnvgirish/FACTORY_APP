@@ -88,10 +88,10 @@ class _DashboardContent extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: _SummaryCard(
-                    title: 'Pending Approvals',
-                    value: summary.pendingApprovals.toString(),
-                    icon: Icons.pending_actions,
-                    color: summary.pendingApprovals > 0
+                    title: 'Health Reports Today',
+                    value: summary.healthReportsToday.toString(),
+                    icon: Icons.health_and_safety,
+                    color: summary.healthReportsToday > 0
                         ? AppTheme.accentOrange
                         : AppTheme.successGreen,
                   ),
@@ -104,7 +104,7 @@ class _DashboardContent extends StatelessWidget {
                 Expanded(
                   child: _SummaryCard(
                     title: "Today's Frames",
-                    value: '${summary.todayFrameWeight.toStringAsFixed(0)} lbs',
+                    value: '${summary.todayFrameWeight.toStringAsFixed(0)} kg',
                     icon: Icons.window,
                     color: AppTheme.accentAmber,
                   ),

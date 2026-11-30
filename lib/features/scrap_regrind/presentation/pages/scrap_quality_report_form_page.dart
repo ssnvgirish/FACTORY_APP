@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/dropdown_config_provider.dart';
+import '../../../../core/utils/machine_access.dart';
 import '../../domain/entities/scrap_regrind_entities.dart';
 import '../bloc/scrap_regrind_bloc.dart';
 
@@ -72,7 +73,7 @@ class _ScrapQualityReportFormPageState
               DropdownButtonFormField<String>(
                 initialValue: _selectedMachine,
                 decoration: const InputDecoration(labelText: 'Machine Number'),
-                items: ddp.scrapMachines
+                items: allowedMachines(context, ddp.scrapMachines)
                     .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                     .toList(),
                 onChanged: (v) => setState(() => _selectedMachine = v),

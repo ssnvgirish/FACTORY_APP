@@ -10,7 +10,10 @@ void main() {
         ];
         final targets = {'3x2': 100.0};
         expect(
-          Calculations.calculateTargetWeight(segments: segments, targetPerHour: targets),
+          Calculations.calculateTargetWeight(
+            segments: segments,
+            targetPerHour: targets,
+          ),
           1200.0,
         );
       });
@@ -24,7 +27,10 @@ void main() {
         final targets = {'3x2': 100.0, '4x2': 120.0};
         // (6×100) + (6×120) = 600 + 720 = 1320
         expect(
-          Calculations.calculateTargetWeight(segments: segments, targetPerHour: targets),
+          Calculations.calculateTargetWeight(
+            segments: segments,
+            targetPerHour: targets,
+          ),
           1320.0,
         );
       });
@@ -39,14 +45,20 @@ void main() {
         final targets = {'3x2': 100.0, '4x2.5': 130.0, '5x2.5': 150.0};
         // (2×100) + (5×130) + (5×150) = 200 + 650 + 750 = 1600
         expect(
-          Calculations.calculateTargetWeight(segments: segments, targetPerHour: targets),
+          Calculations.calculateTargetWeight(
+            segments: segments,
+            targetPerHour: targets,
+          ),
           1600.0,
         );
       });
 
       test('Scenario 4 — empty segments → 0', () {
         expect(
-          Calculations.calculateTargetWeight(segments: [], targetPerHour: {'3x2': 100.0}),
+          Calculations.calculateTargetWeight(
+            segments: [],
+            targetPerHour: {'3x2': 100.0},
+          ),
           0.0,
         );
       });
@@ -56,7 +68,10 @@ void main() {
           {'section': 'UnknownSection', 'durationHours': 12.0},
         ];
         expect(
-          Calculations.calculateTargetWeight(segments: segments, targetPerHour: {'3x2': 100.0}),
+          Calculations.calculateTargetWeight(
+            segments: segments,
+            targetPerHour: {'3x2': 100.0},
+          ),
           0.0,
         );
       });
@@ -66,7 +81,10 @@ void main() {
           {'section': '3x2', 'durationHours': 0.0},
         ];
         expect(
-          Calculations.calculateTargetWeight(segments: segments, targetPerHour: {'3x2': 100.0}),
+          Calculations.calculateTargetWeight(
+            segments: segments,
+            targetPerHour: {'3x2': 100.0},
+          ),
           0.0,
         );
       });
@@ -154,16 +172,41 @@ void main() {
         );
         expect(segments, isEmpty);
       });
+
+      test('propagates density for section|density target lookup', () {
+        final shiftStart = DateTime(2026, 3, 15, 9, 0);
+        final shiftEnd = DateTime(2026, 3, 15, 21, 0);
+        final segments = Calculations.deriveProductionSegments(
+          lineItems: [
+            {'section': '3x2', 'density': '0.75'},
+            {
+              'section': '3x2',
+              'density': '0.90',
+              'timeOfChange': DateTime(2026, 3, 15, 15, 0),
+            },
+          ],
+          shiftStart: shiftStart,
+          shiftEnd: shiftEnd,
+        );
+        expect(segments[0]['density'], '0.75');
+        expect(segments[1]['density'], '0.90');
+      });
     });
 
     group('shiftEndTime()', () {
       test('Day Shift ends at 9PM same day', () {
-        final end = Calculations.shiftEndTime(DateTime(2026, 3, 15), 'Day Shift');
+        final end = Calculations.shiftEndTime(
+          DateTime(2026, 3, 15),
+          'Day Shift',
+        );
         expect(end, DateTime(2026, 3, 15, 21, 0));
       });
 
       test('Night Shift ends at 9AM next day', () {
-        final end = Calculations.shiftEndTime(DateTime(2026, 3, 15), 'Night Shift');
+        final end = Calculations.shiftEndTime(
+          DateTime(2026, 3, 15),
+          'Night Shift',
+        );
         expect(end, DateTime(2026, 3, 16, 9, 0));
       });
     });

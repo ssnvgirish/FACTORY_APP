@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
+import '../utils/machine_access.dart';
 
 /// Data for a single calendar cell: holds day-shift and night-shift values.
 class CalendarDayData {
@@ -312,9 +313,33 @@ class MachineCalendarScaffold extends StatefulWidget {
 
 class _MachineCalendarScaffoldState extends State<MachineCalendarScaffold> {
   String? _selectedMachine;
+  late List<String> _allowedMachines;
+  late bool _restricted;
+
+  @override
+  void initState() {
+    super.initState();
+    _allowedMachines = allowedMachines(context, widget.machines);
+    _restricted = _allowedMachines.length != widget.machines.length;
+    if (_restricted && _allowedMachines.isNotEmpty) {
+      _selectedMachine = _allowedMachines.first;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_restricted && _allowedMachines.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: Text(widget.title)),
+        body: const Center(
+          child: Text(
+            'You don\'t have access to any machines in this section',
+            style: TextStyle(color: AppTheme.textSecondary),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Column(
@@ -324,7 +349,7 @@ class _MachineCalendarScaffoldState extends State<MachineCalendarScaffold> {
             child: DropdownButtonFormField<String>(
               initialValue: _selectedMachine,
               decoration: const InputDecoration(labelText: 'Select Machine'),
-              items: widget.machines
+              items: _allowedMachines
                   .map((m) => DropdownMenuItem(value: m, child: Text(m)))
                   .toList(),
               onChanged: (v) => setState(() => _selectedMachine = v),
