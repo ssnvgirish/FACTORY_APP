@@ -44,6 +44,17 @@ class _SheetWritingEfficiencyPageState
         return BlocBuilder<SheetReportsBloc, SheetReportsState>(
           builder: (context, state) {
             if (state is SheetReportsLoading) return const LoadingWidget();
+            if (state is SheetReportsError) {
+              return ErrorRetryWidget(
+                message: state.message,
+                onRetry: () => context.read<SheetReportsBloc>().add(
+                  LoadSheetWritingEfficiency(
+                    startDate: query.startDate,
+                    endDate: query.endDate,
+                  ),
+                ),
+              );
+            }
             if (state is SheetWritingEfficiencyLoaded) {
               final records = query.machineNumber == null
                   ? state.records

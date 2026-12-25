@@ -1,9 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../auth/presentation/bloc/auth_bloc.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
+
+  Future<void> _confirmSignOut(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign Out'),
+        content: const Text('Are you sure you want to sign out?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      context.read<AuthBloc>().add(AuthSignOutRequested());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,6 +47,13 @@ class HomePage extends StatelessWidget {
               const Text('Home'),
             ],
           ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.logout),
+              tooltip: 'Sign Out',
+              onPressed: () => _confirmSignOut(context),
+            ),
+          ],
           bottom: TabBar(
             tabs: const [
               Tab(icon: Icon(Icons.window), text: 'Frames'),
@@ -240,12 +272,19 @@ class _ScrapRegrindReportsList extends StatelessWidget {
           color: AppTheme.successGreen,
           onTap: () => context.push('/scrap-regrind/quality'),
         ),
-        _ReportTile(
-          icon: Icons.calculate,
-          title: 'Salary Multiplier',
-          subtitle: 'Monthly — Auto-calculated',
-          color: AppTheme.successGreen,
-          onTap: () => context.push('/scrap-regrind/salary'),
+        BlocBuilder<AuthBloc, AuthState>(
+          builder: (context, authState) {
+            final canViewSalary = authState is AuthAuthenticated &&
+                (authState.user.isAdmin || authState.user.isPlantManager);
+            if (!canViewSalary) return const SizedBox.shrink();
+            return _ReportTile(
+              icon: Icons.calculate,
+              title: 'Salary Multiplier',
+              subtitle: 'Monthly — Auto-calculated',
+              color: AppTheme.successGreen,
+              onTap: () => context.push('/scrap-regrind/salary'),
+            );
+          },
         ),
       ],
     );

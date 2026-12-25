@@ -102,11 +102,13 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
   String _mapAuthError(dynamic e) {
     final msg = e.toString().toLowerCase();
-    if (msg.contains('too-many-requests')) {
+    if (msg.contains('too-many-requests') ||
+        msg.contains('too many attempts')) {
       return 'Too many attempts. Try again later';
     }
-    if (msg.contains('incorrect password')) {
-      return 'Incorrect password';
+    if (msg.contains('incorrect password') ||
+        msg.contains('incorrect phone number or password')) {
+      return 'Incorrect phone number or password';
     }
     if (msg.contains('deactivated')) {
       return 'Account is deactivated. Contact admin.';

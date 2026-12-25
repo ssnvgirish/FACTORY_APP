@@ -44,6 +44,17 @@ class _FrameWritingEfficiencyPageState
         return BlocBuilder<FrameReportsBloc, FrameReportsState>(
           builder: (context, state) {
             if (state is FrameReportsLoading) return const LoadingWidget();
+            if (state is FrameReportsError) {
+              return ErrorRetryWidget(
+                message: state.message,
+                onRetry: () => context.read<FrameReportsBloc>().add(
+                  LoadFrameWritingEfficiency(
+                    startDate: query.startDate,
+                    endDate: query.endDate,
+                  ),
+                ),
+              );
+            }
             if (state is FrameWritingEfficiencyLoaded) {
               final records = query.machineNumber == null
                   ? state.records

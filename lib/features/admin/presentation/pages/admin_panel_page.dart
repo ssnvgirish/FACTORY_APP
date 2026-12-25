@@ -65,7 +65,7 @@ class AdminPanelPage extends StatelessWidget {
             title: 'Salary Calculation Report',
             subtitle: 'View monthly salary calculations for all operators',
             color: AppTheme.primaryNavy,
-            onTap: () => context.go('/salary'),
+            onTap: () => context.push('/salary'),
           ),
           const SizedBox(height: 24),
           const SectionHeader(title: 'Utilities'),
@@ -82,6 +82,26 @@ class AdminPanelPage extends StatelessWidget {
   }
 
   void _seedMasterTables(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Seed Master Tables?'),
+        content: const Text(
+          'This will populate default master tables and may overwrite edited weight entries. Continue?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Seed'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
       const SnackBar(content: Text('Seeding master tables...')),

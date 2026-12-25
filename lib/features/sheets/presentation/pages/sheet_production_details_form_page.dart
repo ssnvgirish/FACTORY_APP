@@ -204,8 +204,8 @@ class _SheetProductionDetailsFormPageState
           totalQuantity: _totalQty,
           totalWeight: _totalWeight,
           totalRunningFeet: _totalRunFeet,
-          createdBy: authState.user.uid,
-          submittedAt: DateTime.now(),
+          createdBy: widget.existing?.createdBy ?? authState.user.uid,
+          submittedAt: widget.existing?.submittedAt ?? DateTime.now(),
         ),
         replaceId: widget.existing?.id,
       ),
@@ -468,10 +468,9 @@ class _SheetProductionDetailsFormPageState
                   );
                   if (t != null) {
                     setState(
-                      () => group.timeOfChange = DateTime(
-                        _date.year,
-                        _date.month,
-                        _date.day,
+                      () => group.timeOfChange = Calculations.anchorTimeToShift(
+                        _date,
+                        _shift ?? 'Day Shift',
                         t.hour,
                         t.minute,
                       ),

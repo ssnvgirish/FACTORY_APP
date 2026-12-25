@@ -28,6 +28,20 @@ class SheetRunningFeetPage extends StatelessWidget {
         return BlocBuilder<SheetReportsBloc, SheetReportsState>(
           builder: (context, state) {
             if (state is SheetReportsLoading) return const LoadingWidget();
+            if (state is SheetReportsError) {
+              return ErrorRetryWidget(
+                message: state.message,
+                onRetry: () => context.read<SheetReportsBloc>().add(
+                  LoadSheetRunningFeetReports(
+                    machineNumber:
+                        query.machineNumber ??
+                        (machineId.isEmpty ? null : machineId),
+                    startDate: query.startDate,
+                    endDate: query.endDate,
+                  ),
+                ),
+              );
+            }
             if (state is SheetRunningFeetReportsLoaded) {
               return PaginatedListView(
                 items: state.reports,

@@ -50,6 +50,18 @@ class SheetHealthReportListPage extends StatelessWidget {
     ReportListQuery query,
   ) {
     if (state is SheetReportsLoading) return const LoadingWidget();
+    if (state is SheetReportsError) {
+      return ErrorRetryWidget(
+        message: state.message,
+        onRetry: () => context.read<SheetReportsBloc>().add(
+          LoadSheetHealthReports(
+            machineNumber: query.machineNumber,
+            startDate: query.startDate,
+            endDate: query.endDate,
+          ),
+        ),
+      );
+    }
     if (state is SheetHealthReportsLoaded) {
       return PaginatedListView(
         items: state.reports,

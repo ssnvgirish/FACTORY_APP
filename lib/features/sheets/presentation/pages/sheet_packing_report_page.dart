@@ -66,10 +66,48 @@ class _SheetPackingReportPageState extends State<SheetPackingReportPage> {
     return Calculations.packingEfficiency(_totalProduced, _totalPacked);
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final authState = context.read<AuthBloc>().state;
     if (authState is! AuthAuthenticated) return;
     if (_selectedMachine == null || _shift == null || _lines.isEmpty) return;
+
+    for (int i = 0; i < _lines.length; i++) {
+      final l = _lines[i];
+      final packed = int.tryParse(l.packedCtrl.text) ?? 0;
+      final rejected = int.tryParse(l.rejectedCtrl.text) ?? 0;
+      final onlySanding = int.tryParse(l.onlySandingCtrl.text) ?? 0;
+      final sandingAndPacked = int.tryParse(l.sandingAndPackedCtrl.text) ?? 0;
+      if (packed < 0 ||
+          rejected < 0 ||
+          onlySanding < 0 ||
+          sandingAndPacked < 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Item ${i + 1}: Quantities cannot be negative'),
+            backgroundColor: AppTheme.errorRed,
+          ),
+        );
+        return;
+      }
+      final total = packed + rejected + onlySanding + sandingAndPacked;
+      if (total > l.productionQuantity) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Item ${i + 1}: Total ($total) exceeds production quantity (${l.productionQuantity})',
+            ),
+            backgroundColor: AppTheme.errorRed,
+          ),
+        );
+        return;
+      }
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => const ConfirmSubmitDialog(),
+    );
+    if (confirmed != true || !mounted) return;
 
     final items = _lines.map((l) {
       final packed = int.tryParse(l.packedCtrl.text) ?? 0;

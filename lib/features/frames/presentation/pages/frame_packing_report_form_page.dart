@@ -69,8 +69,8 @@ class _FramePackingReportFormPageState
     if (authState is! AuthAuthenticated) return;
 
     final packingItems = _items.map((item) {
-      final packed = int.parse(item.packedCtrl.text);
-      final rejected = int.parse(item.rejectedCtrl.text);
+      final packed = int.tryParse(item.packedCtrl.text) ?? 0;
+      final rejected = int.tryParse(item.rejectedCtrl.text) ?? 0;
       return FramePackingLineItem(
         section: item.section,
         density: item.density,

@@ -61,8 +61,10 @@ class AppRouter {
         final isOnLogin = state.matchedLocation == '/login';
         final isOnSplash = state.matchedLocation == '/splash';
 
-        // Still loading auth — stay on splash
+        // Still loading auth — stay on splash (or stay on login while signing
+        // in so LoginPage stays mounted and can display error snackbars).
         if (authState is AuthInitial || authState is AuthLoading) {
+          if (isOnLogin) return null;
           return isOnSplash ? null : '/splash';
         }
 
@@ -73,6 +75,26 @@ class AppRouter {
 
         if (!isAuthenticated && !isOnLogin) return '/login';
         if (isAuthenticated && isOnLogin) return '/home';
+
+        if (isAuthenticated) {
+          final user = authState.user;
+          final loc = state.matchedLocation;
+          if (loc.startsWith('/admin') && !user.isAdmin) {
+            return '/home';
+          }
+          if ((loc.startsWith('/salary') || loc == '/scrap-regrind/salary') &&
+              !(user.isAdmin || user.isPlantManager)) {
+            return '/home';
+          }
+          if (loc.startsWith('/dashboard') &&
+              !(user.isAdmin ||
+                  user.isPlantManager ||
+                  user.isFramesSenior ||
+                  user.isSheetSenior ||
+                  user.isQualityPacking)) {
+            return '/home';
+          }
+        }
         return null;
       },
       routes: [

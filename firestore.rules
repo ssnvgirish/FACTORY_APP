@@ -154,10 +154,52 @@ service cloud.firestore {
     }
 
     // Common invariants for every created report document.
+    function validSubmittedAt(value) {
+      return value is timestamp
+        && value <= request.time + duration.value(5, 'm');
+    }
+
     function validReportCreate() {
       return ownsNewReport()
         && validMachineNumber(machine())
-        && validDate(request.resource.data.date);
+        && validDate(request.resource.data.date)
+        && validSubmittedAt(request.resource.data.submittedAt);
+    }
+
+    function immutableReportFields() {
+      return request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.submittedAt == resource.data.submittedAt
+        && request.resource.data.machineNumber == resource.data.machineNumber
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.shift == resource.data.shift;
+    }
+
+    function immutableOperatorFields() {
+      return request.resource.data.operatorId == resource.data.operatorId
+        && request.resource.data.submittedAt == resource.data.submittedAt
+        && request.resource.data.machineNumber == resource.data.machineNumber
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.shift == resource.data.shift;
+    }
+
+    function validEfficiencyBounds() {
+      return request.resource.data.efficiencyPercentage is number
+        && request.resource.data.efficiencyPercentage >= 0
+        && request.resource.data.efficiencyPercentage <= 200;
+    }
+
+    function validWritingEfficiencyBounds() {
+      return request.resource.data.score is number
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= 5
+        && (!('percentage' in request.resource.data)
+            || (request.resource.data.percentage is number
+                && request.resource.data.percentage >= 0
+                && request.resource.data.percentage <= 100));
+    }
+
+    function canWriteStock() {
+      return isManager() || isAnySenior() || isPackingSupervisor() || isMachineOperator();
     }
 
     // ── Master / reference tables ────────────────────────────────
@@ -181,32 +223,33 @@ service cloud.firestore {
     }
 
     // ── Salary ───────────────────────────────────────────────────
-    // Read stays open to active users for now (the salary page is not yet
-    // role-guarded in the router); writes are managers-only.
+    // Managers can read/write all salary records; operators can only read
+    // their own.
     match /salary_calculations/{docId} {
-      allow read: if active();
+      allow read: if isManager()
+        || (active() && resource.data.operatorId == identity());
       allow write: if isManager();
     }
 
     match /scrap_salary_calculations/{docId} {
-      allow read: if active();
+      allow read: if isManager()
+        || (active() && resource.data.operatorId == identity());
       allow write: if isManager();
     }
 
     // ── Stock counters ───────────────────────────────────────────
     // Written in the same client batch as the report that changes them.
-    // Restricted to active users and to the expected shape; server-side
-    // ownership of these counters is a follow-up.
+    // Restricted to users with a production/packing write role.
     match /stock_totals/{kind} {
       allow read: if active();
-      allow create, update: if active()
+      allow create, update: if canWriteStock()
         && request.resource.data.keys().hasAny(['totalProduced', 'totalPacked', 'totalRejected']);
       allow delete: if isManager();
     }
 
     match /stock_variants/{variantId} {
       allow read: if active();
-      allow create, update: if active()
+      allow create, update: if canWriteStock()
         && request.resource.data.keys().hasAny(['produced', 'packed', 'rejected']);
       allow delete: if isManager();
     }
@@ -218,14 +261,14 @@ service cloud.firestore {
     match /frame_cleaning_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
-        && canWriteFrameMachine(machine());
+        && canModerateFrameMachine(machine());
       allow update, delete: if canModerateFrameMachine(resource.data.machineNumber);
     }
 
     match /frame_tools_count_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
-        && canWriteFrameMachine(machine());
+        && canModerateFrameMachine(machine());
       allow update, delete: if canModerateFrameMachine(resource.data.machineNumber);
     }
 
@@ -241,7 +284,7 @@ service cloud.firestore {
       allow create: if active() && validReportCreate()
         && canWriteFrameMachine(machine());
       allow update: if canModerateFrameMachine(resource.data.machineNumber)
-        || (withinCreatedWindow() && canWriteFrameMachine(resource.data.machineNumber));
+        || (withinCreatedWindow() && immutableReportFields() && canWriteFrameMachine(resource.data.machineNumber));
       // Same-shift edits overwrite the deterministic id (an update); the
       // 1-hour owner window above lets operators do that. Id-changing edits
       // are delete + re-create.
@@ -252,8 +295,12 @@ service cloud.firestore {
     match /frame_production_weight_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
+        && validEfficiencyBounds()
         && canWriteFrameMachine(machine());
-      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber)
+      allow update: if canModerateFrameMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && immutableReportFields() && validEfficiencyBounds());
+      allow delete: if (resource == null && active())
+        || canModerateFrameMachine(resource.data.machineNumber)
         || withinCreatedWindow();
     }
 
@@ -272,8 +319,13 @@ service cloud.firestore {
         && request.resource.data.operatorId == identity()
         && validMachineNumber(machine())
         && validDate(request.resource.data.date)
+        && validSubmittedAt(request.resource.data.submittedAt)
+        && validWritingEfficiencyBounds()
         && canWriteFrameMachine(machine());
-      allow update, delete: if canModerateFrameMachine(resource.data.machineNumber)
+      allow update: if canModerateFrameMachine(resource.data.machineNumber)
+        || (withinOperatorWindow() && immutableOperatorFields() && validWritingEfficiencyBounds());
+      allow delete: if (resource == null && active())
+        || canModerateFrameMachine(resource.data.machineNumber)
         || withinOperatorWindow();
     }
 
@@ -296,14 +348,14 @@ service cloud.firestore {
     match /sheet_cleaning_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
-        && canWriteSheetMachine(machine());
+        && canModerateSheetMachine(machine());
       allow update, delete: if canModerateSheetMachine(resource.data.machineNumber);
     }
 
     match /sheet_tools_count_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
-        && canWriteSheetMachine(machine());
+        && canModerateSheetMachine(machine());
       allow update, delete: if canModerateSheetMachine(resource.data.machineNumber);
     }
 
@@ -319,7 +371,7 @@ service cloud.firestore {
       allow create: if active() && validReportCreate()
         && canWriteSheetMachine(machine());
       allow update: if canModerateSheetMachine(resource.data.machineNumber)
-        || (withinCreatedWindow() && canWriteSheetMachine(resource.data.machineNumber));
+        || (withinCreatedWindow() && immutableReportFields() && canWriteSheetMachine(resource.data.machineNumber));
       allow delete: if canModerateSheetMachine(resource.data.machineNumber)
         || (withinCreatedWindow() && canWriteSheetMachine(resource.data.machineNumber));
     }
@@ -327,8 +379,12 @@ service cloud.firestore {
     match /sheet_running_feet_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
+        && validEfficiencyBounds()
         && canWriteSheetMachine(machine());
-      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber)
+      allow update: if canModerateSheetMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && immutableReportFields() && validEfficiencyBounds());
+      allow delete: if (resource == null && active())
+        || canModerateSheetMachine(resource.data.machineNumber)
         || withinCreatedWindow();
     }
 
@@ -346,8 +402,13 @@ service cloud.firestore {
         && request.resource.data.operatorId == identity()
         && validMachineNumber(machine())
         && validDate(request.resource.data.date)
+        && validSubmittedAt(request.resource.data.submittedAt)
+        && validWritingEfficiencyBounds()
         && canWriteSheetMachine(machine());
-      allow update, delete: if canModerateSheetMachine(resource.data.machineNumber)
+      allow update: if canModerateSheetMachine(resource.data.machineNumber)
+        || (withinOperatorWindow() && immutableOperatorFields() && validWritingEfficiencyBounds());
+      allow delete: if (resource == null && active())
+        || canModerateSheetMachine(resource.data.machineNumber)
         || withinOperatorWindow();
     }
 
@@ -369,14 +430,14 @@ service cloud.firestore {
     match /scrap_cleaning_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
-        && canWriteScrapMachine(machine());
+        && canModerateScrapMachine(machine());
       allow update, delete: if canModerateScrapMachine(resource.data.machineNumber);
     }
 
     match /scrap_tools_count_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
-        && canWriteScrapMachine(machine());
+        && canModerateScrapMachine(machine());
       allow update, delete: if canModerateScrapMachine(resource.data.machineNumber);
     }
 
@@ -392,7 +453,7 @@ service cloud.firestore {
       allow create: if active() && validReportCreate()
         && canWriteScrapMachine(machine());
       allow update: if canModerateScrapMachine(resource.data.machineNumber)
-        || (withinCreatedWindow() && canWriteScrapMachine(resource.data.machineNumber));
+        || (withinCreatedWindow() && immutableReportFields() && canWriteScrapMachine(resource.data.machineNumber));
       allow delete: if canModerateScrapMachine(resource.data.machineNumber)
         || (withinCreatedWindow() && canWriteScrapMachine(resource.data.machineNumber));
     }
@@ -400,8 +461,12 @@ service cloud.firestore {
     match /scrap_production_weight_reports/{docId} {
       allow read: if active();
       allow create: if active() && validReportCreate()
+        && validEfficiencyBounds()
         && canWriteScrapMachine(machine());
-      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber)
+      allow update: if canModerateScrapMachine(resource.data.machineNumber)
+        || (withinCreatedWindow() && immutableReportFields() && validEfficiencyBounds());
+      allow delete: if (resource == null && active())
+        || canModerateScrapMachine(resource.data.machineNumber)
         || withinCreatedWindow();
     }
 
@@ -411,8 +476,13 @@ service cloud.firestore {
         && request.resource.data.operatorId == identity()
         && validMachineNumber(machine())
         && validDate(request.resource.data.date)
+        && validSubmittedAt(request.resource.data.submittedAt)
+        && validWritingEfficiencyBounds()
         && canWriteScrapMachine(machine());
-      allow update, delete: if canModerateScrapMachine(resource.data.machineNumber)
+      allow update: if canModerateScrapMachine(resource.data.machineNumber)
+        || (withinOperatorWindow() && immutableOperatorFields() && validWritingEfficiencyBounds());
+      allow delete: if (resource == null && active())
+        || canModerateScrapMachine(resource.data.machineNumber)
         || withinOperatorWindow();
     }
 

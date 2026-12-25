@@ -15,6 +15,13 @@ class FramePendingApprovalsPage extends StatelessWidget {
       body: BlocBuilder<FrameReportsBloc, FrameReportsState>(
         builder: (context, state) {
           if (state is FrameReportsLoading) return const LoadingWidget();
+          if (state is FrameReportsError) {
+            return ErrorRetryWidget(
+              message: state.message,
+              onRetry: () =>
+                  context.read<FrameReportsBloc>().add(LoadPendingApprovals()),
+            );
+          }
           if (state is PendingApprovalsLoaded) {
             return PaginatedListView(
               items: state.reports,

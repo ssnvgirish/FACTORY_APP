@@ -47,6 +47,18 @@ class FrameHealthReportListPage extends StatelessWidget {
     ReportListQuery query,
   ) {
     if (state is FrameReportsLoading) return const LoadingWidget();
+    if (state is FrameReportsError) {
+      return ErrorRetryWidget(
+        message: state.message,
+        onRetry: () => context.read<FrameReportsBloc>().add(
+          LoadMachineHealthReports(
+            machineNumber: query.machineNumber,
+            startDate: query.startDate,
+            endDate: query.endDate,
+          ),
+        ),
+      );
+    }
     if (state is MachineHealthReportsLoaded) {
       return PaginatedListView(
         items: state.reports,

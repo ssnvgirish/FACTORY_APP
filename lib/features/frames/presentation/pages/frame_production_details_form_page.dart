@@ -179,8 +179,8 @@ class _FrameProductionDetailsFormPageState
           lineItems: items,
           totalQuantity: _totalQuantity,
           totalWeight: _totalWeight,
-          createdBy: authState.user.uid,
-          submittedAt: DateTime.now(),
+          createdBy: widget.existing?.createdBy ?? authState.user.uid,
+          submittedAt: widget.existing?.submittedAt ?? DateTime.now(),
         ),
         replaceId: widget.existing?.id,
       ),
@@ -455,13 +455,13 @@ class _FrameProductionDetailsFormPageState
                               );
                               if (time != null) {
                                 setState(() {
-                                  item.timeOfChange = DateTime(
-                                    _date.year,
-                                    _date.month,
-                                    _date.day,
-                                    time.hour,
-                                    time.minute,
-                                  );
+                                  item.timeOfChange =
+                                      Calculations.anchorTimeToShift(
+                                        _date,
+                                        _shift ?? 'Day Shift',
+                                        time.hour,
+                                        time.minute,
+                                      );
                                 });
                               }
                             },

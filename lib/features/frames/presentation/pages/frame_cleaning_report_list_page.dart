@@ -49,6 +49,18 @@ class FrameCleaningReportListPage extends StatelessWidget {
     ReportListQuery query,
   ) {
     if (state is FrameReportsLoading) return const LoadingWidget();
+    if (state is FrameReportsError) {
+      return ErrorRetryWidget(
+        message: state.message,
+        onRetry: () => context.read<FrameReportsBloc>().add(
+          LoadMachineCleaningReports(
+            machineNumber: query.machineNumber,
+            startDate: query.startDate,
+            endDate: query.endDate,
+          ),
+        ),
+      );
+    }
     if (state is MachineCleaningReportsLoaded) {
       return PaginatedListView(
         items: state.reports,

@@ -38,6 +38,13 @@ void main() {
         final end = DateTime(2026, 3, 16, 2, 30);
         expect(Calculations.maintenanceDurationHours(start, end), 3.0);
       });
+
+      test('23:00–01:00 on same picker date wraps across midnight (+2h, not -22h)', () {
+        final start = DateTime(2026, 3, 15, 23, 0);
+        final end = DateTime(2026, 3, 15, 1, 0);
+        expect(Calculations.maintenanceDurationHours(start, end), 2.0);
+        expect(Calculations.maintenanceDuration(start, end), const Duration(hours: 2));
+      });
     });
 
     group('maintenanceDuration() raw Duration', () {

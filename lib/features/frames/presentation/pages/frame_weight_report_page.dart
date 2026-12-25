@@ -27,6 +27,18 @@ class FrameWeightReportListPage extends StatelessWidget {
         return BlocBuilder<FrameReportsBloc, FrameReportsState>(
           builder: (context, state) {
             if (state is FrameReportsLoading) return const LoadingWidget();
+            if (state is FrameReportsError) {
+              return ErrorRetryWidget(
+                message: state.message,
+                onRetry: () => context.read<FrameReportsBloc>().add(
+                  LoadProductionWeightReports(
+                    machineNumber: query.machineNumber,
+                    startDate: query.startDate,
+                    endDate: query.endDate,
+                  ),
+                ),
+              );
+            }
             if (state is ProductionWeightReportsLoaded) {
               return PaginatedListView(
                 items: state.reports,

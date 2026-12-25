@@ -66,6 +66,7 @@ const cleaning = (overrides = {}) => ({
   totalScore: 24,
   percentage: 80,
   createdBy: '+911',
+  submittedAt: new Date(),
   ...overrides,
 });
 
@@ -78,6 +79,7 @@ const sheetCleaning = (overrides = {}) => ({
   totalScore: 24,
   percentage: 80,
   createdBy: '+912',
+  submittedAt: new Date(),
   ...overrides,
 });
 
@@ -86,6 +88,7 @@ const packing = (overrides = {}) => ({
   machineNumber: 'Frame Machine 2',
   shift: 'Day Shift',
   createdBy: '+995',
+  submittedAt: new Date(),
   lineItems: [],
   ...overrides,
 });
@@ -106,6 +109,7 @@ const writingEfficiency = (overrides = {}) => ({
   shift: 'Day Shift',
   operatorId: '+911',
   score: 5,
+  submittedAt: new Date(),
   ...overrides,
 });
 
@@ -119,9 +123,21 @@ test('anonymous users cannot read or write anything', async () => {
 
 // ── Machine operators ───────────────────────────────────────────────────────
 
-test('operator can create a report for an assigned machine', async () => {
+test('operator can create a production report for an assigned machine', async () => {
   await assertSucceeds(
-    as('op1').doc('frame_cleaning_reports/ok1').set(cleaning()),
+    as('op1').doc('frame_production_details_reports/ok1').set(productionDetails()),
+  );
+});
+
+test('operator cannot self-score cleaning or tools reports', async () => {
+  await assertFails(
+    as('op1').doc('frame_cleaning_reports/self1').set(cleaning()),
+  );
+  await assertFails(
+    as('op1').doc('frame_tools_count_reports/self2').set(cleaning()),
+  );
+  await assertFails(
+    as('op2').doc('sheet_cleaning_reports/self3').set(sheetCleaning()),
   );
 });
 
@@ -226,8 +242,8 @@ test('supervisor can write packing reports but not cleaning reports', async () =
 // ── Managers / admins ───────────────────────────────────────────────────────
 
 test('plant manager can moderate any report and write salary', async () => {
-  const ref = as('op1').doc('frame_cleaning_reports/mgr1');
-  await assertSucceeds(ref.set(cleaning()));
+  const ref = as('frameSenior1').doc('frame_cleaning_reports/mgr1');
+  await assertSucceeds(ref.set(cleaning({ createdBy: '+997' })));
   await assertSucceeds(as('manager1').doc('frame_cleaning_reports/mgr1').delete());
 
   await assertSucceeds(
@@ -405,6 +421,7 @@ test('operator can delete own derived reports inside the edit window', async () 
     machineNumber: 'Frame Machine 1',
     shift: 'Day Shift',
     createdBy: '+911',
+    efficiencyPercentage: 95,
     submittedAt: new Date(),
   }));
   await assertSucceeds(db.doc('frame_writing_efficiencies/derived-we-win').set({
@@ -412,6 +429,7 @@ test('operator can delete own derived reports inside the edit window', async () 
     machineNumber: 'Frame Machine 1',
     shift: 'Day Shift',
     operatorId: '+911',
+    score: 5,
     submittedAt: new Date(),
   }));
   await assertSucceeds(db.doc('frame_production_weight_reports/derived-w-win').delete());
@@ -426,6 +444,7 @@ test('operator cannot delete derived reports after the edit window', async () =>
     machineNumber: 'Frame Machine 1',
     shift: 'Day Shift',
     createdBy: '+911',
+    efficiencyPercentage: 95,
     submittedAt: old,
   }));
   await assertSucceeds(db.doc('frame_writing_efficiencies/derived-we-late').set({
@@ -433,6 +452,7 @@ test('operator cannot delete derived reports after the edit window', async () =>
     machineNumber: 'Frame Machine 1',
     shift: 'Day Shift',
     operatorId: '+911',
+    score: 5,
     submittedAt: old,
   }));
   await assertFails(db.doc('frame_production_weight_reports/derived-w-late').delete());
@@ -454,4 +474,68 @@ test('operator cannot update production details after the edit window', async ()
   const ref = db.doc('frame_production_details_reports/pd-upd-old');
   await assertSucceeds(ref.set(productionDetails({ submittedAt: old })));
   await assertFails(ref.update({ totalWeight: 120 }));
+});
+
+// ── Hardened invariants ────────────────────────────────────────────────────
+
+test('future submittedAt cannot extend the edit window', async () => {
+  const future = new Date('2099-01-01T00:00:00Z');
+  await assertFails(
+    as('op1').doc('frame_production_details_reports/pd-future').set(
+      productionDetails({ submittedAt: future }),
+    ),
+  );
+});
+
+test('operator cannot mutate createdBy or machineNumber on update', async () => {
+  const db = as('op1');
+  const ref = db.doc('frame_production_details_reports/pd-immut');
+  await assertSucceeds(ref.set(productionDetails()));
+  await assertFails(ref.update({ createdBy: '+912' }));
+  await assertFails(ref.update({ machineNumber: 'Frame Machine 2' }));
+});
+
+test('out-of-bounds efficiency and writing scores are rejected', async () => {
+  await assertFails(
+    as('op1').doc('frame_production_weight_reports/bad-eff').set({
+      date: '2026-11-29',
+      machineNumber: 'Frame Machine 1',
+      shift: 'Day Shift',
+      createdBy: '+911',
+      efficiencyPercentage: 1000,
+      submittedAt: new Date(),
+    }),
+  );
+  await assertFails(
+    as('op1').doc('frame_writing_efficiencies/bad-score').set(
+      writingEfficiency({ score: 100 }),
+    ),
+  );
+});
+
+test('operator can delete a nonexistent derived weight doc when deleting own report', async () => {
+  const db = as('op1');
+  await assertSucceeds(
+    db.doc('frame_production_weight_reports/does-not-exist').delete(),
+  );
+});
+
+test('operator can read own salary but not another operator\'s salary', async () => {
+  await assertSucceeds(
+    as('manager1').doc('salary_calculations/s-op1').set({ operatorId: '+911', totalSalary: 20000 }),
+  );
+  await assertSucceeds(
+    as('manager1').doc('salary_calculations/s-op2').set({ operatorId: '+912', totalSalary: 25000 }),
+  );
+  await assertSucceeds(as('op1').doc('salary_calculations/s-op1').get());
+  await assertFails(as('op1').doc('salary_calculations/s-op2').get());
+});
+
+test('active user with no role cannot overwrite stock counters', async () => {
+  await assertFails(
+    as('norole1').doc('stock_totals/frame').set(
+      { totalProduced: 0, totalPacked: 0, totalRejected: 0 },
+      { merge: true },
+    ),
+  );
 });

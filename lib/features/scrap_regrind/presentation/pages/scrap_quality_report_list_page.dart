@@ -39,6 +39,18 @@ class ScrapQualityReportListPage extends StatelessWidget {
         return BlocBuilder<ScrapRegrindBloc, ScrapRegrindState>(
           builder: (context, state) {
             if (state is ScrapRegrindLoading) return const LoadingWidget();
+            if (state is ScrapRegrindError) {
+              return ErrorRetryWidget(
+                message: state.message,
+                onRetry: () => context.read<ScrapRegrindBloc>().add(
+                  LoadScrapQualityReports(
+                    machineNumber: query.machineNumber,
+                    startDate: query.startDate,
+                    endDate: query.endDate,
+                  ),
+                ),
+              );
+            }
             if (state is ScrapQualityReportsLoaded) {
               return PaginatedListView(
                 items: state.reports,

@@ -342,9 +342,40 @@ class Calculations {
     return double.parse((sum / values.length).toStringAsFixed(2));
   }
 
+  /// Anchor a wall-clock time picked on [date] to the given [shift].
+  /// For Night Shift (21:00–09:00 next day), times before 09:00 belong to
+  /// [date] + 1 day.
+  static DateTime anchorTimeToShift(
+    DateTime date,
+    String shift,
+    int hour,
+    int minute,
+  ) {
+    final dayOffset = (shift != 'Day Shift' && hour < 9) ? 1 : 0;
+    return DateTime(date.year, date.month, date.day + dayOffset, hour, minute);
+  }
+
+  static DateTime _anchorToShiftWindow(
+    DateTime time,
+    DateTime shiftStart,
+    DateTime shiftEnd,
+  ) {
+    if (time.isBefore(shiftStart) && shiftEnd.day != shiftStart.day) {
+      final nextDay = time.add(const Duration(days: 1));
+      if (!nextDay.isBefore(shiftStart) && !nextDay.isAfter(shiftEnd)) {
+        return nextDay;
+      }
+    }
+    return time;
+  }
+
   /// Derive production time segments from time-of-change entries.
   /// Each segment carries the section/density that was running for its
   /// duration. Returns list of {section, density, durationHours}.
+  ///
+  /// Line items with a null `timeOfChange` (after the first item) belong to
+  /// the current segment rather than starting a new one, so multi-size
+  /// production in one shift never double-counts target hours.
   static List<Map<String, dynamic>> deriveProductionSegments({
     required List<Map<String, dynamic>> lineItems,
     required DateTime shiftStart,
@@ -353,31 +384,42 @@ class Calculations {
     final segments = <Map<String, dynamic>>[];
     if (lineItems.isEmpty) return segments;
 
-    for (int i = 0; i < lineItems.length; i++) {
-      final item = lineItems[i];
+    // Collect indices that actually start a time segment: item 0 plus any
+    // subsequent item with an explicit timeOfChange.
+    final segmentStarts = <int>[0];
+    for (int i = 1; i < lineItems.length; i++) {
+      if (lineItems[i]['timeOfChange'] != null) {
+        segmentStarts.add(i);
+      }
+    }
+
+    for (int s = 0; s < segmentStarts.length; s++) {
+      final idx = segmentStarts[s];
+      final item = lineItems[idx];
       final section = item['section'] as String;
       final density = item['density'] as String? ?? '';
 
-      DateTime segStart;
-      DateTime segEnd;
+      final segStart = s == 0
+          ? shiftStart
+          : _anchorToShiftWindow(
+              item['timeOfChange'] as DateTime,
+              shiftStart,
+              shiftEnd,
+            );
 
-      if (i == 0) {
-        segStart = shiftStart;
-      } else {
-        segStart = item['timeOfChange'] as DateTime? ?? shiftStart;
-      }
-
-      if (i < lineItems.length - 1) {
-        segEnd = lineItems[i + 1]['timeOfChange'] as DateTime? ?? shiftEnd;
-      } else {
-        segEnd = shiftEnd;
-      }
+      final segEnd = s < segmentStarts.length - 1
+          ? _anchorToShiftWindow(
+              lineItems[segmentStarts[s + 1]]['timeOfChange'] as DateTime,
+              shiftStart,
+              shiftEnd,
+            )
+          : shiftEnd;
 
       final hours = segEnd.difference(segStart).inMinutes / 60.0;
       segments.add({
         'section': section,
         'density': density,
-        'durationHours': max(0, hours),
+        'durationHours': max(0.0, hours),
       });
     }
 
@@ -419,8 +461,9 @@ class Calculations {
     double maintenanceHours,
     double targetWeightPerHour,
   ) {
+    final safeHours = max(0.0, maintenanceHours);
     return double.parse(
-      (maintenanceHours * targetWeightPerHour).toStringAsFixed(3),
+      (safeHours * targetWeightPerHour).toStringAsFixed(3),
     );
   }
 
