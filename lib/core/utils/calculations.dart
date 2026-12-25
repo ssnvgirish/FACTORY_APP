@@ -48,12 +48,14 @@ class Calculations {
   }
 
   static Duration maintenanceDuration(DateTime startTime, DateTime endTime) {
-    return endTime.difference(startTime);
+    final effectiveEnd = endTime.isBefore(startTime)
+        ? endTime.add(const Duration(days: 1))
+        : endTime;
+    return effectiveEnd.difference(startTime);
   }
 
   static double maintenanceDurationHours(DateTime startTime, DateTime endTime) {
-    final diff = endTime.difference(startTime);
-    return diff.inMinutes / 60.0;
+    return maintenanceDuration(startTime, endTime).inMinutes / 60.0;
   }
 
   static String formatDuration(Duration duration) {
@@ -195,17 +197,51 @@ class Calculations {
     for (final segment in segments) {
       final section = segment['section'] as String;
       final density = segment['density'] as String? ?? '';
-      final hours = segment['durationHours'] as double;
+      final hours = (segment['durationHours'] as num).toDouble();
       final targetRate =
-          targetPerHour['$section|$density'] ?? targetPerHour[section] ?? 0;
+          _lookupTargetRate(targetPerHour, section, density) ?? 0;
       total += hours * targetRate;
     }
     return double.parse(total.toStringAsFixed(3));
   }
 
+  static double? _lookupTargetRate(
+    Map<String, double> targetPerHour,
+    String section,
+    String density,
+  ) {
+    final exact =
+        targetPerHour['$section|$density'] ?? targetPerHour[section];
+    if (exact != null) return exact;
+
+    // Tolerate numeric formatting differences like '0.8' vs '0.80'.
+    final normDensity = _normalizeNumericKey(density);
+    final normSection = _normalizeNumericKey(section);
+    for (final entry in targetPerHour.entries) {
+      final parts = entry.key.split('|');
+      if (parts.length == 2) {
+        if (_normalizeNumericKey(parts[0]) == normSection &&
+            _normalizeNumericKey(parts[1]) == normDensity) {
+          return entry.value;
+        }
+      } else if (parts.length == 1 &&
+          _normalizeNumericKey(parts[0]) == normSection) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
+  static String _normalizeNumericKey(String raw) {
+    final trimmed = raw.trim();
+    final parsed = double.tryParse(trimmed);
+    return parsed != null ? parsed.toString() : trimmed;
+  }
+
   /// Maintenance weight = maintenance hours × target rate for active section.
   static double maintenanceWeight(double maintenanceHours, double targetRate) {
-    return double.parse((maintenanceHours * targetRate).toStringAsFixed(3));
+    final safeHours = max(0.0, maintenanceHours);
+    return double.parse((safeHours * targetRate).toStringAsFixed(3));
   }
 
   // ═══════════════════════════════════════
