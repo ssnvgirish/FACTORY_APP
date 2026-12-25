@@ -53,7 +53,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyDbGp9eHyrsj0jfRlRN9uLu-P_xu91b2SE',
-    appId: '1:59537575004:android:624889ddb774f899586a99',
+    appId: '1:59537575004:android:59741812f3cff817586a99',
     messagingSenderId: '59537575004',
     projectId: 'prabitha-operations',
     databaseURL: 'https://prabitha-operations-default-rtdb.asia-southeast1.firebasedatabase.app',

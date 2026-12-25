@@ -106,7 +106,7 @@ class AppTheme {
         backgroundColor: accentAmber,
         foregroundColor: primaryNavy,
       ),
-      textTheme: GoogleFonts.sourceSans3TextTheme().copyWith(
+      textTheme: _sourceSans3TextTheme().copyWith(
         headlineLarge: GoogleFonts.sourceSans3(
           fontSize: 28,
           fontWeight: FontWeight.bold,
@@ -141,6 +141,30 @@ class AppTheme {
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
+    );
+  }
+
+  // google_fonts 9 returns a material_ui TextTheme, which is a different
+  // type from this theme's (flutter/material) TextTheme. Build the same
+  // theme with this library's TextTheme instead.
+  static TextTheme _sourceSans3TextTheme() {
+    final base = ThemeData.light().textTheme;
+    return TextTheme(
+      displayLarge: GoogleFonts.sourceSans3(textStyle: base.displayLarge),
+      displayMedium: GoogleFonts.sourceSans3(textStyle: base.displayMedium),
+      displaySmall: GoogleFonts.sourceSans3(textStyle: base.displaySmall),
+      headlineLarge: GoogleFonts.sourceSans3(textStyle: base.headlineLarge),
+      headlineMedium: GoogleFonts.sourceSans3(textStyle: base.headlineMedium),
+      headlineSmall: GoogleFonts.sourceSans3(textStyle: base.headlineSmall),
+      titleLarge: GoogleFonts.sourceSans3(textStyle: base.titleLarge),
+      titleMedium: GoogleFonts.sourceSans3(textStyle: base.titleMedium),
+      titleSmall: GoogleFonts.sourceSans3(textStyle: base.titleSmall),
+      bodyLarge: GoogleFonts.sourceSans3(textStyle: base.bodyLarge),
+      bodyMedium: GoogleFonts.sourceSans3(textStyle: base.bodyMedium),
+      bodySmall: GoogleFonts.sourceSans3(textStyle: base.bodySmall),
+      labelLarge: GoogleFonts.sourceSans3(textStyle: base.labelLarge),
+      labelMedium: GoogleFonts.sourceSans3(textStyle: base.labelMedium),
+      labelSmall: GoogleFonts.sourceSans3(textStyle: base.labelSmall),
     );
   }
 }
